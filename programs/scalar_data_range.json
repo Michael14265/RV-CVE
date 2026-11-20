@@ -1,0 +1,18 @@
+{
+  "writes": [
+    [
+      1,
+      9
+    ],
+    [
+      2,
+      8192
+    ]
+  ],
+  "stores": [],
+  "fault": true,
+  "fault_label": "stop",
+  "labels": {
+    "stop": 24
+  }
+}

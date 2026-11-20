@@ -1,0 +1,9 @@
+{
+  "writes": [],
+  "stores": [],
+  "fault": true,
+  "fault_label": "stop",
+  "labels": {
+    "stop": 2048
+  }
+}
