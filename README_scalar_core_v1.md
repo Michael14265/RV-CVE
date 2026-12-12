@@ -128,12 +128,20 @@ also pass. Simulation results are under `build/sim/scalar_*`.
 
 `make synth-vector-processor` targets the Cora Z7-07S (`xc7z007sclg400-1`).
 Vivado 2025.1 reported the following out-of-context estimates for the
-full processor at 100 MHz with the same four-lane smoke ROM in each build.
+full processor at 100 MHz with `MACC_WIDTH=36` and the same four-lane vector smoke ROM in each build.
 
 | Lanes | Slice LUTs | Flip-flops | CARRY4 | RAMB18E1 | DSP48E1 | Setup slack |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4 | 1,290 | 738 | 42 | 12 | 4 | +1.973 ns |
-| 16 | 2,125 | 961 | 42 | 36 | 16 | +2.739 ns |
+| 4 | 1,445 | 856 | 74 | 12 | 4 | +1.937 ns |
+| 16 | 2,704 | 1,552 | 194 | 36 | 16 | +1.911 ns |
+
+Compared with the pre-VMACC builds, the four-lane core grew by 155 LUTs
+and 118 FFs, and the 16-lane core by 579 LUTs and 591 FFs. Both retain
+the original BRAM and DSP counts.
+
+With the 64-tap FIR ROM instead, the four-lane build used 1,421 LUTs,
+873 FFs, 78 CARRY4s, 12 RAMB18E1s and four DSP48E1s. Its setup slack was
++1.356 ns at 100 MHz. Use the same ROM when comparing different builds.
 
 One BRAM stores instructions, three hold the register-file replicas and
 each lane uses two for the scratchpad. These estimates precede placement

@@ -15,7 +15,7 @@ args = parser.parse_args()
 if args.lanes < 1 or args.lanes & (args.lanes - 1):
     parser.error("lane count must be a positive power of two")
 vendor = verilog_dir()
-rtl = [ROOT / "rtl/replicated_bram.sv", ROOT / "rtl/lane.sv", ROOT / "rtl/vector_mem.sv"]
+rtl = [ROOT / "rtl/adder_tree.sv", ROOT / "rtl/replicated_bram.sv", ROOT / "rtl/lane.sv", ROOT / "rtl/vector_mem.sv"]
 top = {"memory": "replicated_bram", "lane": "lane"}.get(args.target, "vector_scratchpad")
 module = {"mapped": "test_scratchpad", "density-mapped": "test_density"}.get(args.target, "test_" + args.target)
 if args.target in ("mapped", "density-mapped"):

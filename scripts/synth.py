@@ -30,7 +30,8 @@ def main():
     parser.add_argument("--threads", type=int, choices=range(1, 9), metavar="N",
                         help="Vivado thread limit from 1 to 8 (vector_processor defaults to 1)")
     parser.add_argument("--program", type=Path, help="override the ROM image for vector_processor, fetch, or imem")
-    parser.add_argument("--lanes", type=int, help="lane count for vector_processor, vector_dispatch or vector_scratchpad")
+    parser.add_argument("--lanes", type=int, help="override LANECOUNT")
+    parser.add_argument("--input-width", type=int, help="adder tree input or processor MACC width")
     parser.add_argument("--bram-count", type=int, help="assert this many BRAM primitives")
     parser.add_argument("--dsp-count", type=int, help="assert this many DSP blocks")
     args = parser.parse_args()
@@ -56,11 +57,20 @@ def main():
 
     options = []
     if args.lanes is not None:
-        if args.top not in ("vector_processor", "vector_dispatch", "vector_scratchpad"):
+        if args.top not in ("vector_processor", "vector_dispatch", "vector_scratchpad", "adder_tree"):
             parser.error("--lanes requires a top with a LANECOUNT parameter")
         if args.lanes < 1 or args.lanes & (args.lanes - 1):
             parser.error("--lanes must be a positive power of two")
         options += ["-generic", f"LANECOUNT={args.lanes}"]
+    if args.input_width is not None:
+        if args.top not in ("adder_tree", "vector_processor", "vector_scratchpad"):
+            parser.error("--input-width requires an adder tree or a top containing one")
+        if args.input_width + (args.lanes or 4).bit_length() - 1 < 32 or args.input_width < 1:
+            parser.error("the full sum must have at least 32 bits")
+        if args.top != "adder_tree" and args.input_width > 48:
+            parser.error("DSP partial sums are at most 48 bits")
+        parameter = "INPUT_WIDTH" if args.top == "adder_tree" else "MACC_WIDTH"
+        options += ["-generic", f"{parameter}={args.input_width}"]
     if args.threads is not None:
         options += ["-threads", str(args.threads)]
     if args.program is not None and args.top not in PROGRAMS:

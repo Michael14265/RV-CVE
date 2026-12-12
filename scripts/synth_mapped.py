@@ -20,7 +20,7 @@ def check_mapping(path, top, lanes):
     counts = Counter(cell["type"] for cell in cells.values())
     require(counts["RAMB18E1"] == 2 * lanes, f"wrong BRAM count: {counts}")
     require(counts["DSP48E1"] == lanes, f"wrong DSP count: {counts}")
-    allowed = re.compile(r"^(RAMB18E1|DSP48E1|LUT[1-6]|MUXF[789]|FDRE|FDSE|FDCE|FDPE|BUFG|INV)$")
+    allowed = re.compile(r"^(RAMB18E1|DSP48E1|LUT[1-6]|MUXF[789]|CARRY4|FDRE|FDSE|FDCE|FDPE|BUFG|INV)$")
     require(all(allowed.fullmatch(t) for t in counts), f"unexpected cells: {counts}")
     for name, cell in cells.items():
         kind = cell["type"]
@@ -57,7 +57,7 @@ def main():
         out.mkdir(parents=True, exist_ok=True)
         # Relative paths keep the generated script runnable from the repo root.
         rel = out.relative_to(ROOT)
-        script = "read_verilog -sv rtl/replicated_bram.sv rtl/lane.sv rtl/vector_mem.sv\n"
+        script = "read_verilog -sv rtl/adder_tree.sv rtl/replicated_bram.sv rtl/lane.sv rtl/vector_mem.sv\n"
         if top == "vector_scratchpad":
             script += f"chparam -set LANECOUNT {lanes} {top}\n"
         script += f"synth_xilinx -family xc7 -top {top} -flatten -noiopad\n"

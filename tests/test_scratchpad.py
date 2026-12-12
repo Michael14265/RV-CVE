@@ -6,7 +6,7 @@ from common import start, tick, byte_address, product
 @cocotb.test()
 async def scalar_banks_and_broadcast_multiply(d):
     count = int(os.environ.get("LANECOUNT", "4"))
-    await start(d, "scalar_ren scalar_wen scalar_rdaddr scalar_wraddr scalar_wdata global_ren global_wen global_rdaddr global_wraddr global_wdata access_owner vector_ren vector_wen vector_rdaddr_a vector_rdaddr_b vector_wraddr dsp_enable scalar_a use_scalar_a vector_alu_op")
+    await start(d, PORT_INPUTS)
     d.vector_alu_op.value = 2
     pairs = [(0xdead0000 | ((-32768 + 97*b) & 0xffff), 0xbeef0000 | (b+1)) for b in range(count)]
     for bank, (a, b) in enumerate(pairs):
@@ -43,7 +43,7 @@ async def scalar_banks_and_broadcast_multiply(d):
 PORT_INPUTS = ('scalar_ren scalar_wen scalar_rdaddr scalar_wraddr scalar_wdata '
                'global_ren global_wen global_rdaddr global_wraddr global_wdata '
                'access_owner vector_ren vector_wen vector_rdaddr_a vector_rdaddr_b '
-               'vector_wraddr dsp_enable scalar_a use_scalar_a vector_alu_op')
+               'vector_wraddr dsp_enable scalar_a use_scalar_a vector_alu_op accumulate reduce_enable vector_wrbank')
 
 
 @cocotb.test()
@@ -173,3 +173,35 @@ async def all_native_operations(d):
                            scalar_rdaddr=byte_address(bank, 2, count))
                 expected = vector_result(op, 0x8123 if vx else a, b)
                 assert int(d.scalar_rdata.value) == expected, (op, vx, bank)
+
+
+@cocotb.test()
+async def reduction_writeback(d):
+    """Stress the 36th bit of each partial and preserve adjacent banks."""
+    count = int(os.environ['LANECOUNT'])
+    levels = count.bit_length()-1
+    await start(d, PORT_INPUTS)
+    for row in range(16):
+        for bank in range(count):
+            await tick(d, scalar_wen=1, scalar_wraddr=byte_address(bank, row, count),
+                       scalar_wdata=0x8000)
+    expected = [0x12340000+b for b in range(count)]
+    for b, word in enumerate(expected):
+        await tick(d, scalar_wraddr=byte_address(b, 511, count), scalar_wdata=word)
+
+    for vx, rows, dest in ((0, 16, count-1), (1, 1, 0)):
+        last = rows + 4 + levels
+        for edge in range(last+1):
+            addr = edge if edge < rows else 0
+            await tick(d, access_owner=2, scalar_wen=0, scalar_ren=0,
+                       vector_alu_op=6, use_scalar_a=vx, scalar_a=32767,
+                       vector_ren=int(edge < rows), vector_rdaddr_a=addr, vector_rdaddr_b=addr,
+                       dsp_enable=int(1 <= edge < rows+4), accumulate=int(5 <= edge < rows+4),
+                       reduce_enable=int(edge == rows+4), vector_wen=int(edge == last),
+                       vector_wraddr=511, vector_wrbank=dest)
+        total = (32767 if vx else -32768) * -32768 * rows * count
+        expected[dest] = (total >> (4+levels)) & 0xffffffff
+        for b, word in enumerate(expected):
+            await tick(d, access_owner=0, vector_wen=0, reduce_enable=0,
+                       scalar_ren=1, scalar_rdaddr=byte_address(b, 511, count))
+            assert int(d.scalar_rdata.value) == word, (vx, b, word, d.scalar_rdata.value)

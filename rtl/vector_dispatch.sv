@@ -10,6 +10,8 @@ module vector_dispatch #(
     input wire [31:0] rs1, rs2, rs3,
     output reg busy,
     output wire vector_op_active, vector_ren, vector_wen, dsp_enable,
+    output wire accumulate, reduce_enable,
+    output reg [(LANECOUNT > 1 ? $clog2(LANECOUNT) : 1)-1:0] vector_wrbank,
     output wire [8:0] vector_rdaddr_a,
     output reg [8:0] vector_rdaddr_b, vector_wraddr,
     output reg [2:0] vector_alu_op,
@@ -23,14 +25,21 @@ module vector_dispatch #(
     // A bank has 512 rows. Software guarantees a positive in-bounds VL.
     wire [9:0] rows = vl >> BANK_BITS;
     reg [9:0] cycle;
-    wire multiply = vector_alu_op == 3'd2;
-    wire [9:0] last_cycle = rows + (multiply ? 10'd4 : 10'd3);
+    wire macc = vector_alu_op == 3'd6;
+    wire multiply = vector_alu_op == 3'd2 || macc;
+    // The tree starts one edge after the last DSP update. Each level takes
+    // one edge, then the selected bank consumes the registered result.
+    wire [9:0] dsp_done = rows + (multiply ? 10'd4 : 10'd3);
+    wire [9:0] last_cycle = dsp_done + (macc ? BANK_BITS : 0);
 
     assign vector_op_active = busy;
     assign vector_ren = busy && cycle < rows;
-    assign vector_wen = busy && cycle >= (multiply ? 10'd5 : 10'd4);
-    // E0 reads BRAM. The final edge stores P without advancing the DSP.
-    assign dsp_enable = busy && cycle != 0 && cycle != last_cycle;
+    assign vector_wen = busy && (macc ? cycle == last_cycle :
+                                 cycle >= (multiply ? 10'd5 : 10'd4));
+    assign dsp_enable = busy && cycle != 0 && cycle < dsp_done;
+    // E4 replaces stale P with product 0, E5 onward accumulates into P.
+    assign accumulate = macc && dsp_enable && cycle >= 5;
+    assign reduce_enable = busy && macc && cycle == dsp_done;
     // Both BRAM replicas share ren. Avoid reading a spurious row in .vx.
     assign vector_rdaddr_a = use_scalar_a ? vector_rdaddr_b : row_a;
 
@@ -53,6 +62,7 @@ module vector_dispatch #(
                     row_a <= rs1 >> ROW_SHIFT;
                     vector_rdaddr_b <= rs2 >> ROW_SHIFT;
                     vector_wraddr <= rs3 >> ROW_SHIFT;
+                    vector_wrbank <= (rs3 >> 2) & (LANECOUNT - 1);
                 end
             end
         end else begin
@@ -61,7 +71,7 @@ module vector_dispatch #(
                 if (!use_scalar_a) row_a <= row_a + 1'b1;
                 vector_rdaddr_b <= vector_rdaddr_b + 1'b1;
             end
-            if (vector_wen) vector_wraddr <= vector_wraddr + 1'b1;
+            if (vector_wen && !macc) vector_wraddr <= vector_wraddr + 1'b1;
             if (cycle == last_cycle) busy <= 0;
         end
     end

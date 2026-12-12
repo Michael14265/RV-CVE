@@ -70,7 +70,7 @@ module main_decoder (
         case (opcode)
             7'h0b: begin // Xvproc. The rd field names a third source.
                 case (funct3)
-                    0, 1: illegal_d = funct7 > 5;
+                    0, 1: illegal_d = funct7 > 6;
                     2: illegal_d = instruction[11:7] != 0;
                     default: illegal_d = 1;
                 endcase

@@ -2,7 +2,7 @@ PYTHON ?= .venv/bin/python
 
 .PHONY: test test-rtl test-mapped test-density synth
 
-test: test-fetch test-decode test-alu test-execute test-scalar-core test-vector test-rtl test-mapped test-density
+test: test-fetch test-decode test-alu test-execute test-scalar-core test-vector test-adder-tree test-vmacc test-rtl test-mapped test-density
 
 test-rtl:
 	$(PYTHON) scripts/sim.py memory
@@ -32,6 +32,7 @@ VIVADO ?= vivado
 PART ?= xc7z007sclg400-1
 CLOCK_PERIOD ?= 10
 LANES ?= 4
+MACC_WIDTH ?= 36
 
 .PHONY: test-alu synth-alu
 test-alu:
@@ -80,4 +81,24 @@ test-vector: vector-programs
 synth-scalar-core: synth-vector-processor
 synth-vector-processor: vector-programs
 	$(PYTHON) scripts/synth.py vector_processor --vivado "$(VIVADO)" --part "$(PART)" \
-		--period-ns "$(CLOCK_PERIOD)" --lanes $(LANES) --bram-count $$((4 + 2 * $(LANES))) --dsp-count $(LANES) $(if $(SYNTH_THREADS),--threads "$(SYNTH_THREADS)")
+		--period-ns "$(CLOCK_PERIOD)" --lanes $(LANES) --input-width $(MACC_WIDTH) \
+		--bram-count $$((4 + 2 * $(LANES))) --dsp-count $(LANES) $(if $(SYNTH_THREADS),--threads "$(SYNTH_THREADS)")
+
+.PHONY: test-adder-tree synth-adder-tree
+test-adder-tree:
+	$(PYTHON) scripts/test_adder_tree.py
+
+synth-adder-tree:
+	@set -e; for config in 4:36 8:36 16:36 8:35 16:34; do \
+		echo "Adder tree lanes:width $$config"; \
+		$(PYTHON) scripts/synth.py adder_tree --vivado "$(VIVADO)" --part "$(PART)" \
+			--period-ns "$(CLOCK_PERIOD)" --lanes "$${config%:*}" --input-width "$${config#*:}" \
+			--bram-count 0 --dsp-count 0; \
+	done
+
+.PHONY: fir-program test-vmacc
+fir-program:
+	$(PYTHON) scripts/build_fir_program.py
+
+test-vmacc: fir-program
+	$(PYTHON) scripts/test_processor.py --vmacc

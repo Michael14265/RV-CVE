@@ -97,13 +97,16 @@ scratchpad tests drive them directly.
 | Signal | Behavior |
 | --- | --- |
 | `vector_ren`, `vector_rdaddr_a`, `vector_rdaddr_b` | Read both replicas at the given 9-bit rows in all banks |
-| `vector_wen`, `vector_wraddr` | Write each lane's 32-bit result at the given row |
+| `vector_wen`, `vector_wraddr` | Write one row of elementwise results or one reduced word for VMACC |
 | `use_scalar_a`, `scalar_a` | Broadcast a 16-bit operand instead of reading operand A from the first replica |
 | `vector_alu_op` | Low three bits of the validated [ISA operation](README.md) |
+| `accumulate` | For VMACC, select DSP P feedback after the first valid product |
+| `reduce_enable` | Pulse once when the final P values are ready |
+| `vector_wrbank` | Destination bank for the single reduced word |
 | `dsp_enable` | Advance the operand and result registers when the FUs own the scratchpad |
 
 Each lane holds one DSP48E1 in dynamic mode. The multiplier uses its A and B
-inputs. For other operations the right operand occupies the concatenated A/B
+inputs. For add, subtract and logic the right operand occupies the concatenated A/B
 input and the left operand goes through C. One fabric register plus the DSP C
 register aligns the left operand with the two A/B registers. The DSP computes
 C minus A/B for subtraction. Logic operations keep the low 16 bits and clear
@@ -127,6 +130,39 @@ can change the BRAM operand outputs, so the controller must reload needed FU
 operands before consuming them after external access. Already captured DSP
 stages remain frozen until FU advances resume.
 
+## Reduction tree
+
+Each lane exports the full signed 48-bit P result. The scratchpad formats
+elementwise operations for writeback and passes signed partial sums to a single
+[adder tree](rtl/adder_tree.sv). VMACC uses the multiplier and the internal
+P feedback path. On the final edge only the bank specified by rs3 accepts
+the reduction. Both replicas of that bank receive the word.
+
+The standalone tree accepts one packed set of `LANECOUNT` inputs on each
+enabled clock edge, with lane 0 in the low bits. Validity advances one stage
+per cycle, including bubbles. Each level clocks its data only for valid work.
+Reset flushes validity. A single lane bypasses the tree combinationally.
+Only the final output drops low bits. See [VMACC scaling](README.md#5-vmacc-and-the-64-tap-fir).
+
+### Measured standalone resources
+
+Vivado 2025.1, Cora Z7-07S, out-of-context synthesis at 100 MHz.
+All five builds used **zero DSPs and zero BRAMs**. The first three rows
+hold input width fixed. The last two preserve the four-lane FIR's six-bit shift.
+
+| Lanes | Input bits | Registered levels | Adders | Sum bits | Slice LUTs | FFs | CARRY4 | Setup slack |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 36 | 2 | 3 | 38 | 111 | 108 | 30 | +6.925 ns |
+| 8 | 36 | 3 | 7 | 39 | 259 | 259 | 70 | +6.925 ns |
+| 16 | 36 | 4 | 15 | 40 | 552 | 562 | 150 | +6.925 ns |
+| 8 | 35 | 3 | 7 | 38 | 252 | 253 | 66 | +6.925 ns |
+| 16 | 34 | 4 | 15 | 38 | 522 | 534 | 138 | +6.925 ns |
+
+The 36-bit builds use approximately 37 LUTs per adder. Standalone timing
+covers internal register paths. See [full processor synthesis](README_scalar_core_v1.md#synthesis)
+for the integrated datapath, including DSP-to-tree and tree-to-memory paths.
+Run `make test-adder-tree` and `make synth-adder-tree` to reproduce the sweep.
+
 ## Verification and resources
 
 Run from the workspace root:
@@ -144,8 +180,8 @@ To run an individual RTL configuration:
 .venv/bin/python scripts/sim.py scratchpad --lanes 4
 ```
 
-Four scratchpad tests run at each of five lane counts in both RTL and mapped
-simulation. They exercise all six operations in both formats. Coverage includes interleaving and boundary rows, both
+Five scratchpad tests run at each of five lane counts in both RTL and mapped
+simulation. They exercise all seven operations in both formats. Coverage includes interleaving and boundary rows, both
 external ports, shared-data readback, owner changes between and across edges,
 read-valid routing, ignored requests, reset, noncolliding concurrent reads
 and writes, DSP pipeline freezes, and lane-local writeback through both copies.
@@ -155,11 +191,11 @@ Yosys 0.33, `synth_xilinx -family xc7`, flattened without I/O pads:
 
 | Lanes | LUT cells | Fabric flip-flops | RAMB18E1 | DSP48E1 |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 167 | 18 | 2 | 1 |
-| 2 | 339 | 35 | 4 | 2 |
-| **4 (default)** | **360** | **68** | **8** | **4** |
-| 8 | 692 | 133 | 16 | 8 |
-| 16 | 1290 | 262 | 32 | 16 |
+| 1 | 139 | 18 | 2 | 1 |
+| 2 | 346 | 68 | 4 | 2 |
+| **4 (default)** | **541** | **176** | **8** | **4** |
+| 8 | 1070 | 392 | 16 | 8 |
+| 16 | 1973 | 824 | 32 | 16 |
 
 The flip-flop column excludes registers inside DSP/BRAM primitives. These are
 mapped LUT-cell counts, not Vivado's physical LUT utilization after packing.

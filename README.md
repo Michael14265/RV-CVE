@@ -42,6 +42,7 @@ The default synthesis target is the Digilent Cora Z7-07S
 | `0000011` | AND | `vand.vv`, `vand.vx` |
 | `0000100` | OR | `vor.vv`, `vor.vx` |
 | `0000101` | XOR | `vxor.vv`, `vxor.vx` |
+| `0000110` | MACC reduction | `vmacc.vv`, `vmacc.vx` |
 | Others | Reserved | — |
 
 **Register semantics:**
@@ -81,7 +82,7 @@ The default synthesis target is the Digilent Cora Z7-07S
 The three register-file copies deliver operands together at D2. Vector commands
 advance alongside scalar execution and issue at the same edge as a scalar
 memory request. An older stop prevents younger vector instructions from issuing.
-Each lane uses a single DSP48E1 on the Cora Z7-07S for all six operations. Add, subtract and multiply
+Each lane uses a single DSP48E1 on the Cora Z7-07S for all seven operations. Add, subtract and multiply
 treat the low halves as signed 16-bit operands and return a full 32-bit result.
 Subtraction computes A minus B, including scalar minus vector in `.vx`.
 Bitwise results are zero-extended from 16 bits.
@@ -102,23 +103,57 @@ Software must satisfy the following constraints.
   interlocks or retries. An instruction issued to busy dispatch is lost.
   Reserved instruction encodings still fault.
 
-Let `N = VL / LANECOUNT`. E0 is the first rising edge **after** arithmetic
+Let `N = VL / LANECOUNT` and `L = log2(LANECOUNT)`. E0 is the first rising edge **after** arithmetic
 issue. Each row transfers one word per lane, with consecutive reads at E0
 through E(N−1). The last write still owns the scratchpad.
 
 | Operation | First write | Last write | Intervening scalar slots before the next conflicting instruction |
 |---|---|---|---|
 | MUL | E5 | E(N+4) | N+5 |
+| MACC | E(N+4+L) | E(N+4+L) | N+5+L |
 | ADD, SUB, AND, OR, XOR | E4 | E(N+3) | N+4 |
 
 For four lanes and VL=32, leave 13 slots after multiply and 12 after each
-other operation. The demo fills one slot with an independent ADDI and the
+other elementwise operation. The demo fills one slot with an independent ADDI and the
 rest with NOPs. It checks a chain of `vmul.vv`, `vadd.vx`, `vsub.vv`,
 then exercises the other forms and changes VL to four before the last multiply.
 The processor test reads all 452 input and output words after halt.
 
-## 5. Future work
+## 5. VMACC and the 64-tap FIR
 
-The proposed `vmacc.vv` and `vmacc.vx` encoding uses funct7 `0000110`.
-It remains reserved pending DSP accumulation and reduction support. Complex
-multiplication and FIR workloads are future extensions.
+`vmacc.vv rs3, rs1, rs2` computes a fresh signed dot product over VL pairs.
+`vmacc.vx` broadcasts the low 16 bits of rs1. Both write **one word** to the
+word-aligned scratchpad byte address in rs3. This address may select any
+bank. The destination word must be outside the source ranges. No previous
+destination value or DSP state contributes.
+
+Each lane accumulates in its DSP's signed 48-bit P register. Software must
+choose a compile-time `MACC_WIDTH` (default 36, maximum 48) large enough for
+each final lane sum. The tree interprets the low `MACC_WIDTH` bits as signed,
+so a partial that does not fit wraps. A conservative width for full-scale
+signed 16-bit operands is `32 + ceil(log2(N))`. Each level adds one bit.
+The total width must be at least 32 bits. The result is the top 32 bits of
+the final sum, equivalent to an arithmetic right shift by
+`MACC_WIDTH + L - 32`. Negative values round toward minus infinity.
+
+Run `make test-vmacc` to generate and simulate [fir64.S](programs/fir64.S).
+The four-lane ROM stores 68 samples (newest first) and 64 coefficients.
+Two windows four samples apart produce consecutive output words. The ROM
+also exercises a scalar broadcast, a single row, ordinary multiply before
+VMACC and ordinary add afterward.
+
+| Edge | Four lanes, VL=64 |
+|---|---|
+| E0–E15 | Read 16 rows of samples and taps |
+| E4 | Initialize each P register with the first valid product |
+| E5–E19 | Accumulate the next 15 products per DSP |
+| E20 | Register two signed 37-bit pair sums |
+| E21 | Register the signed 38-bit sum |
+| E22 | Store bits `[37:6]` to one bank, completing 23 busy cycles |
+
+The [processor test](tests/test_vmacc.py) compares every running P value
+against Python, checks the full sum, verifies the scalar loads and reads
+back all inputs, results and guard words. Its first FIR window sums to
+−26,775,117,971 and writes −418,361,219 at byte address 532. The next writes
+−413,756,415 at 536. See `build/sim/fir64/fir_readback.csv` after running the
+test and [adder tree measurements](README_vector_processor.md#reduction-tree).

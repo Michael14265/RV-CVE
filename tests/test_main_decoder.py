@@ -108,7 +108,7 @@ async def rejects_unsupported_encodings(d):
         for f7 in range(128):
             for rd in (0, 17):
                 word = f7 << 25 | 0x3ff << 15 | f3 << 12 | rd << 7 | 0x0b
-                legal = (f3 < 2 and f7 <= 5) or (f3 == 2 and rd == 0)
+                legal = (f3 < 2 and f7 <= 6) or (f3 == 2 and rd == 0)
                 await capture(d, word)
                 expected = DEFAULT | dict(vector_valid=legal, illegal=not legal,
                                           vector_funct3=f3, vector_funct7=f7,

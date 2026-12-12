@@ -1,5 +1,5 @@
 """Four-lane ROM exercising every vector operation and both operand modes."""
-from build_scalar_programs import Program, VECTOR_OPS
+from build_scalar_programs import Program, ELEMENT_OPS
 
 LANES = 4
 
@@ -8,10 +8,16 @@ def schedule_slots(op, vl, dst, src_a, src_b):
     """Check the software contract and count intervening instruction slots."""
     assert 0 < vl < (1 << 17) and vl % LANES == 0
     sources = [src_b] if op.endswith('.vx') else [src_a, src_b]
-    for base in [dst, *sources]:
+    macc = op.startswith('vmacc.')
+    size = 4 if macc else 4*vl
+    assert dst % (4 if macc else 4*LANES) == 0
+    assert 0 <= dst and dst + size <= 2048*LANES
+    for base in sources:
         assert base % (4 * LANES) == 0
         assert 0 <= base and base + 4 * vl <= 2048 * LANES
-    assert all(abs(dst - base) >= 4 * vl for base in sources)
+        assert dst + size <= base or base + 4*vl <= dst
+    if macc:
+        return vl // LANES + 5 + (LANES.bit_length() - 1)
     return vl // LANES + (5 if op.startswith('vmul') else 4)
 
 
@@ -32,7 +38,7 @@ def main():
         p.emit('addi', reg, 0, value)
     # Each operation gets a distinct destination for full readback after halt.
     ops = ['vmul.vv', 'vadd.vx', 'vsub.vv']
-    ops += [name + suffix for name in VECTOR_OPS for suffix in ('.vv', '.vx')
+    ops += [name + suffix for name in ELEMENT_OPS for suffix in ('.vv', '.vx')
             if name + suffix not in ops]
     ops.append('vmul.vx')  # reconfigure VL for a single-row operation
     for i in range(len(ops)):

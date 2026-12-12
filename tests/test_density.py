@@ -39,7 +39,7 @@ async def vector_mul_128(d):
         # Reference uses the original Python signed integers, not DUT helpers.
         expected.append([(x * y) & 0xffffffff for x, y in pairs])
 
-    await start(d, "scalar_ren scalar_wen scalar_rdaddr scalar_wraddr scalar_wdata global_ren global_wen global_rdaddr global_wraddr global_wdata access_owner vector_ren vector_wen vector_rdaddr_a vector_rdaddr_b vector_wraddr dsp_enable scalar_a use_scalar_a vector_alu_op")
+    await start(d, "scalar_ren scalar_wen scalar_rdaddr scalar_wraddr scalar_wdata global_ren global_wen global_rdaddr global_wraddr global_wdata access_owner vector_ren vector_wen vector_rdaddr_a vector_rdaddr_b vector_wraddr dsp_enable scalar_a use_scalar_a vector_alu_op accumulate reduce_enable vector_wrbank")
     d.vector_alu_op.value = 2
     load_cycles = 0
     for bank, words in enumerate(inputs):

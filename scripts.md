@@ -24,6 +24,17 @@ make synth-vector-processor LANES=16
 python3 scripts/synth.py vector_processor --lanes 16
 ```
 
+Run `make synth-adder-tree` for the standalone 4/8/16-lane width sweep.
+To reproduce one configuration, select its input width explicitly. The
+processor accepts the same option for the width of each DSP partial sum.
+
+```sh
+python3 scripts/synth.py adder_tree --lanes 8 --input-width 35
+make synth-vector-processor LANES=16 MACC_WIDTH=34
+make fir-program
+python3 scripts/synth.py vector_processor --program programs/fir64.hex
+```
+
 The Make target checks for one DSP per lane and `4 + 2 * LANES` BRAMs.
 The bundled ROM is scheduled for four lanes. Other lane counts use the same
 ROM for resource comparisons. Use a program scheduled for the chosen lane
@@ -89,7 +100,9 @@ make test
 | `make test-alu` | `test_alu.py` and `test_decoder_alu.py` cover operations, shifts, branches, randomized inputs, and decoder integration. |
 | `make test-execute` | `test_execute.py` and `test_decode_execute.py` check pipeline data and metadata alignment. |
 | `make test-scalar-core` | `test_scalar_core.py` covers smoke and control flow, seven fault cases, and reset/restart. |
-| `make test-vector` | Tests dispatch at five lane counts and runs all 12 vector forms on the four-lane processor. |
+| `make test-vector` | Tests dispatch at five lane counts and runs the 12 elementwise forms on the four-lane processor. |
+| `make test-adder-tree` | Checks signed growth, truncation, valid timing, reset and bubbles, including the single-lane bypass. |
+| `make test-vmacc` | Regenerates the FIR ROM and verifies both VMACC forms on the four-lane processor. |
 | `make test-rtl` | `test_memory.py`, `test_lane.py`, and `test_scratchpad.py` cover replicated memory, lane multiply/writeback, and scratchpads at 1, 2, 4, 8, and 16 lanes. |
 | `make test-mapped` | `test_scratchpad.py` runs against Yosys-mapped netlists at all five lane counts. |
 | `make test-density` | `test_density.py` measures the four-lane multiply workload in RTL and mapped simulation. |

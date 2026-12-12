@@ -9,13 +9,19 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'tests'))
 vendor = verilog_dir()
 rtl = ['vector_processor', 'pipeline_control', 'vector_dispatch', 'fetch', 'imem', 'decode', 'main_decoder', 'register_file',
-       'execute', 'alu', 'vector_mem', 'lane', 'replicated_bram']
+       'execute', 'alu', 'vector_mem', 'adder_tree', 'lane', 'replicated_bram']
 parser = argparse.ArgumentParser()
-parser.add_argument('--vector', action='store_true')
+group = parser.add_mutually_exclusive_group()
+group.add_argument('--vector', action='store_true')
+group.add_argument('--vmacc', action='store_true')
 args = parser.parse_args()
 programs = ['vector_smoke'] if args.vector else [
     'scalar_' + case for case in ('smoke', 'control', 'illegal', 'load_alignment', 'store_alignment',
                                   'data_range', 'target_alignment', 'target_range', 'fetch_range')]
+module = 'test_vector_processor' if args.vector else 'test_scalar_core'
+if args.vmacc:
+    programs = ['fir64']
+    module = 'test_vmacc'
 for name in programs:
     build = root / 'build/sim' / name
     runner = get_runner('icarus')
@@ -25,7 +31,7 @@ for name in programs:
                  parameters={'PROGRAM_FILE': '"' + str(root / f'programs/{name}.hex') + '"'},
                  build_args=['-s', 'glbl', '-y', str(vendor/'unisims')],
                  timescale=('1ns','1ps'), always=True)
-    runner.test(hdl_toplevel='vector_processor', test_module='test_vector_processor' if args.vector else 'test_scalar_core',
+    runner.test(hdl_toplevel='vector_processor', test_module=module,
                 build_dir=build, results_xml='results.xml',
                 extra_env={'PROGRAM_EXPECTED': str(root / f'programs/{name}.json')})
     count, failures = get_results(build/'results.xml')

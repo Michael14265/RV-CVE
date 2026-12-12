@@ -3,7 +3,8 @@
 module vector_processor #(
     parameter PROGRAM_FILE = "programs/vector_smoke.hex",
     parameter integer LANECOUNT = 4,
-    parameter integer ADDR_WIDTH = 11 + $clog2(LANECOUNT)
+    parameter integer ADDR_WIDTH = 11 + $clog2(LANECOUNT),
+    parameter integer MACC_WIDTH = 36
 ) (
     input wire clk, rst,
     input wire global_ren, global_wen,
@@ -80,6 +81,8 @@ module vector_processor #(
     assign {e_vector, e_funct3, e_funct7, e_rs3} = vector_e2;
 
     wire vector_op_active, vector_ren, vector_wen, dsp_enable, use_scalar_a;
+    wire accumulate, reduce_enable;
+    wire [(LANECOUNT > 1 ? $clog2(LANECOUNT) : 1)-1:0] vector_wrbank;
     wire [8:0] vector_rdaddr_a, vector_rdaddr_b, vector_wraddr;
     wire [2:0] vector_alu_op;
     wire [15:0] scalar_a;
@@ -89,6 +92,7 @@ module vector_processor #(
         .rs1(e_rs1), .rs2(e_rs2), .rs3(e_rs3),
         .vector_op_active(vector_op_active), .vector_ren(vector_ren), .vector_wen(vector_wen),
         .vector_rdaddr_a(vector_rdaddr_a), .vector_rdaddr_b(vector_rdaddr_b),
+        .accumulate(accumulate), .reduce_enable(reduce_enable), .vector_wrbank(vector_wrbank),
         .vector_wraddr(vector_wraddr), .vector_alu_op(vector_alu_op),
         .dsp_enable(dsp_enable), .scalar_a(scalar_a), .use_scalar_a(use_scalar_a)
     );
@@ -98,7 +102,8 @@ module vector_processor #(
     wire [31:0] scalar_rdata;
     wire scalar_rvalid;
     wire [1:0] owner = vector_op_active ? 2'd2 : (global_ren || global_wen) ? 2'd1 : 2'd0;
-    vector_scratchpad #(.LANECOUNT(LANECOUNT), .ADDR_WIDTH(ADDR_WIDTH)) data_memory (
+    vector_scratchpad #(.LANECOUNT(LANECOUNT), .ADDR_WIDTH(ADDR_WIDTH),
+                        .MACC_WIDTH(MACC_WIDTH)) data_memory (
         .clk(clk), .rst(rst), .access_owner(owner),
         .scalar_ren(scalar_ren), .scalar_wen(scalar_wen),
         .scalar_rdaddr(e_result[ADDR_WIDTH-1:0]), .scalar_wraddr(e_result[ADDR_WIDTH-1:0]),
@@ -108,6 +113,7 @@ module vector_processor #(
         .global_wdata(global_wdata), .global_rdata(global_rdata), .global_rvalid(global_rvalid),
         .vector_ren(vector_ren), .vector_wen(vector_wen),
         .vector_rdaddr_a(vector_rdaddr_a), .vector_rdaddr_b(vector_rdaddr_b),
+        .accumulate(accumulate), .reduce_enable(reduce_enable), .vector_wrbank(vector_wrbank),
         .vector_wraddr(vector_wraddr), .vector_alu_op(vector_alu_op),
         .dsp_enable(dsp_enable), .scalar_a(scalar_a), .use_scalar_a(use_scalar_a)
     );

@@ -6,7 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-VECTOR_OPS = ('vadd', 'vsub', 'vmul', 'vand', 'vor', 'vxor')
+ELEMENT_OPS = ('vadd', 'vsub', 'vmul', 'vand', 'vor', 'vxor')
+VECTOR_OPS = ELEMENT_OPS + ('vmacc',)
 
 
 class Program:

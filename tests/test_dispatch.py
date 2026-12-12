@@ -44,3 +44,33 @@ async def row_streams(d):
     await tick(d, rst=1)
     idle()
     assert int(d.vl.value) == 0
+
+
+@cocotb.test()
+async def macc_reduction_schedule(d):
+    lanes = int(os.environ['LANECOUNT'])
+    levels = lanes.bit_length() - 1
+    stride = 4 * lanes
+    await start(d, 'valid funct3 funct7 immediate rs1 rs2 rs3')
+    for rows in (1, 2, 16):
+        await tick(d, valid=1, funct3=2, immediate=rows*lanes)
+        for vx in (0, 1):
+            assert not int(d.busy.value)
+            await tick(d, valid=1, funct3=vx, funct7=6, rs1=0xabcd if vx else 0,
+                       rs2=16*stride, rs3=512*stride-4)
+            last = rows+4+levels
+            for edge in range(last+1):
+                assert int(d.busy.value) == int(d.vector_op_active.value) == 1
+                assert int(d.vector_alu_op.value) == 6
+                assert int(d.vector_ren.value) == (edge < rows)
+                assert int(d.dsp_enable.value) == (1 <= edge <= rows+3)
+                assert int(d.accumulate.value) == (5 <= edge <= rows+3)
+                assert int(d.reduce_enable.value) == (edge == rows+4)
+                assert int(d.vector_wen.value) == (edge == last)
+                assert int(d.vector_wraddr.value) == 511
+                assert int(d.vector_wrbank.value) == lanes-1
+                if edge < rows:
+                    assert int(d.vector_rdaddr_b.value) == 16+edge
+                    assert int(d.vector_rdaddr_a.value) == (16 if vx else 0)+edge
+                await tick(d, valid=0, rs3=0, funct7=0)
+            assert not int(d.busy.value)

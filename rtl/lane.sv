@@ -4,29 +4,28 @@ module lane (
     input wire [8:0] rdaddr_a, rdaddr_b, wraddr,
     input wire wen,
     input wire [31:0] wdata,
-    input wire write_dsp,
+    input wire accumulate,
     input wire dsp_enable, use_scalar_a,
     input wire [15:0] scalar_a,
     input wire [2:0] vector_alu_op,
-    output wire [31:0] rdata_a, rdata_b, result
+    output wire [31:0] rdata_a, rdata_b,
+    output wire signed [47:0] result
 );
     replicated_bram memory (
         .clk(clk), .rst(rst), .ren(ren),
         .rdaddr_a(rdaddr_a), .rdaddr_b(rdaddr_b), .wraddr(wraddr),
-        .wen(wen), .wdata(write_dsp ? result : wdata),
+        .wen(wen), .wdata(wdata),
         .rdata_a(rdata_a), .rdata_b(rdata_b)
     );
     // The operation is held for a complete vector, including pipeline drain.
-    localparam [2:0] ADD=0, SUB=1, MUL=2, AND_OP=3, OR_OP=4, XOR_OP=5;
+    localparam [2:0] ADD=0, SUB=1, MUL=2, AND_OP=3, OR_OP=4, XOR_OP=5, MACC=6;
     wire [15:0] lhs = use_scalar_a ? scalar_a : rdata_a[15:0];
     wire [15:0] rhs = rdata_b[15:0];
-    wire logic_op = vector_alu_op >= AND_OP;
-    wire [47:0] p;
-    assign result = logic_op ? {16'b0, p[15:0]} : p[31:0];
+    wire multiply = vector_alu_op == MUL || vector_alu_op == MACC;
 
     // MUL uses A * B. Otherwise X=A:B carries sign-extended rhs and
     // Z=C carries lhs, so DSP subtraction (Z-X) preserves operand order.
-    wire [29:0] a = vector_alu_op == MUL ? {{14{lhs[15]}}, lhs} : {30{rhs[15]}};
+    wire [29:0] a = multiply ? {{14{lhs[15]}}, lhs} : {30{rhs[15]}};
     wire [17:0] b = {{2{rhs[15]}}, rhs};
     reg [15:0] lhs_q;
     // One external stage plus CREG matches the two A/B input stages.
@@ -44,6 +43,8 @@ module lane (
             ADD: alumode = 4'b0000;
             SUB: alumode = 4'b0011;
             MUL: opmode = 9'b00_000_01_01;
+            // First product overwrites P. Subsequent products select Z=P.
+            MACC: opmode = accumulate ? 9'b00_010_01_01 : 9'b00_000_01_01;
             AND_OP: alumode = 4'b1100;
             OR_OP: begin
                 opmode = 9'b00_011_10_11; // Y=all ones
@@ -67,7 +68,7 @@ module lane (
         .CARRYINREG(0), .CARRYINSELREG(0),
         .USE_MULT("DYNAMIC"), .USE_SIMD("ONE48")
     ) dsp (
-        .CLK(clk), .A(a), .B(b), .C(c), .P(p),
+        .CLK(clk), .A(a), .B(b), .C(c), .P(result),
 `ifdef ULTRASCALE
         .D(27'b0), .OPMODE(opmode), .XOROUT(),
 `else
