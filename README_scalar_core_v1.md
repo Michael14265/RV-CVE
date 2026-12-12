@@ -1,6 +1,6 @@
-# Scalar core v1
+# Scalar pipeline in the vector processor
 
-`rtl/scalar_core_v1.sv` connects fetch, decode, execute, memory, and register
+`rtl/vector_processor.sv` connects fetch, decode, execute, memory, and register
 writeback. It runs a word-only RV32I subset with software-inserted NOPs.
 There are no dependency stalls, additional forwarding paths, or branch flushes.
 
@@ -9,20 +9,18 @@ There are no dependency stalls, additional forwarding paths, or branch flushes.
 | Port / parameter | Meaning |
 | --- | --- |
 | `clk`, `rst` | Rising-edge clock and synchronous active-high reset |
-| `PROGRAM_FILE` | 512-word instruction ROM image; default `programs/scalar_smoke.hex` |
+| `PROGRAM_FILE` | 512-word instruction ROM image; default `programs/vector_smoke.hex` |
 | `LANECOUNT` | Default 4; passed to vector scratchpad |
 | `ADDR_WIDTH` | `11 + clog2(LANECOUNT)`, default 13 |
-| `access_owner[1:0]` | Passed directly to memory: 0=scalar, 1=global, 2=FU, 3=idle |
 | `global_ren`, `global_wen`, `global_rdaddr`, `global_wraddr`, `global_wdata`, `global_rdata`, `global_rvalid` | Unmodified global memory interface |
-| `vector_ren`, `vector_wen`, `vector_rdaddr_a`, `vector_rdaddr_b`, `vector_wraddr`, `opcode` | Unmodified vector/FU controls |
 | `halted`, `fault`, `fault_pc` | Stop status; `fault_pc` identifies the offending instruction or normal EBREAK |
 | `wb_wen`, `wb_rd`, `wb_data` | Register write sampled at the rising edge, excluding x0 |
 
-Tests tie **access_owner=0** and all global/vector requests low. The top does
-not arbitrate, override ownership, or wait for memory. Software/external control
-must keep scalar ownership whenever the scalar core issues a load/store; an
-RTL simulation assertion catches violations. Concurrent global/vector ownership
-is not validated at core level. Those ports remain connected for later work.
+[Vector dispatch](rtl/vector_dispatch.sv) drives the lanes internally.
+While busy it owns the scratchpad. Otherwise an asserted global request selects
+the global port, and the scalar port owns all remaining cycles. Software
+schedules these accesses to avoid conflicts. The processor exposes no external
+owner selector or direct lane inputs. See the [ISA and scheduling rules](README.md).
 
 Instruction and data memories are separate address spaces, both starting at
 byte address zero. Instruction ROM covers 0–2047. Default data memory covers
@@ -38,7 +36,7 @@ No start signal or instruction-memory loading interface is required.
 ## Pipeline and NOP scheduling
 
 Fetch's instruction PC is delayed through two registers alongside the ROM's
-data path. Separate top-level validity and stop-marker pipelines track each
+data path. Separate `pipeline_control` validity and stop-marker pipelines track each
 instruction through decode and execute. Invalid fetch output is replaced by a
 NOP, and invalid stages cannot cause scalar side effects.
 
@@ -93,8 +91,8 @@ and ECALL remain unsupported.
 ## Programs and verification
 
 ```sh
-make -C processor test-scalar-core
-make -C processor synth-scalar-core VIVADO=/opt/Vivado/2025.1/2025.1/Vivado/bin/vivado
+make test-scalar-core
+make synth-vector-processor
 ```
 
 `scalar-programs` regenerates the assembly listings, 512-word hex ROMs, and
@@ -128,31 +126,15 @@ also pass. Simulation results are under `build/sim/scalar_*`.
 
 ## Synthesis
 
-`synth-scalar-core` synthesizes the complete default core with the smoke ROM,
-including the exposed global/vector interfaces, for `xczu2eg-sfvc784-1-e` with
-a 10 ns clock. Reports and checkpoint are under `build/synth/scalar_core_v1`.
-Resource usage depends on the instruction image. Reported timing is an
-out-of-context synthesis estimate, before placement/routing or board-level I/O
-constraints; it is not a final maximum-clock guarantee.
+`make synth-vector-processor` targets the Cora Z7-07S (`xc7z007sclg400-1`).
+Vivado 2025.1 reported the following out-of-context estimates for the
+full processor at 100 MHz with the same four-lane smoke ROM in each build.
 
-Vivado 2025.1, smoke program, default four lanes:
+| Lanes | Slice LUTs | Flip-flops | CARRY4 | RAMB18E1 | DSP48E1 | Setup slack |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 1,290 | 738 | 42 | 12 | 4 | +1.973 ns |
+| 16 | 2,125 | 961 | 42 | 36 | 16 | +2.739 ns |
 
-| Resource | Usage |
-| --- | ---: |
-| Physical CLB LUTs | 617 |
-| LUT primitive cells | 632 |
-| Fabric flip-flops | 521 |
-| CARRY8 | 16 |
-| RAMB18E2 | 11 |
-| DSP48E2 | 4 |
-
-The BRAM count is one instruction ROM, two register-file copies, and eight
-scratchpad blocks. The four DSPs belong to the attached vector lanes and remain
-present because their top-level controls are exposed, even though scalar tests
-leave them inactive. The report counts physical DSP blocks, not their internal
-Vivado DSP_* subcomponents.
-
-The worst reported internal setup path is scratchpad read data through load
-writeback to the register-file BRAM input: **1.786 ns data delay**, with
-**7.793 ns positive setup slack** against the 10 ns clock. The post-synthesis
-check requires exactly eleven BRAM blocks and four DSP blocks.
+One BRAM stores instructions, three hold the register-file replicas and
+each lane uses two for the scratchpad. These estimates precede placement
+and routing. See [synthesis options](scripts.md) for lane and device overrides.

@@ -8,8 +8,7 @@ from cocotb.triggers import Timer
 @cocotb.test()
 async def program_and_restart(d):
     expected = json.loads(Path(os.environ['PROGRAM_EXPECTED']).read_text())
-    for name in ('access_owner global_ren global_wen global_rdaddr global_wraddr global_wdata '
-                 'vector_ren vector_wen vector_rdaddr_a vector_rdaddr_b vector_wraddr opcode').split():
+    for name in 'global_ren global_wen global_rdaddr global_wraddr global_wdata'.split():
         getattr(d, name).value = 0
     d.clk.value = 0
     d.rst.value = 1
@@ -23,7 +22,7 @@ async def program_and_restart(d):
             if int(d.wb_wen.value):
                 writes.append([int(d.wb_rd.value), int(d.wb_data.value)])
             if int(d.scalar_wen.value):
-                stores.append([int(d.e_result.value), int(d.e_rs2_data.value)])
+                stores.append([int(d.e_result.value), int(d.e_rs2.value)])
         d.clk.value = 1
         await Timer(5, units='ns')
         return writes, stores

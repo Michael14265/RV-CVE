@@ -1,10 +1,5 @@
-# Vivado batch usage:
-# -source scripts/synth_resources.tcl -tclargs -top fetch -part xczu2eg-sfvc784-1-e \
-#   -period 10 -out build/synth/fetch -generic PROGRAM_FILE=/absolute/program.hex \
-#   -require_bram 1 -require_no_dsp 1 -- rtl/fetch.sv rtl/imem.sv
-# Use -combinational 1 for clockless resource-only synthesis (no timing claims).
-# Run from the desired project directory. Paths are resolved before synthesis.
-array set opt {-top {} -part xczu2eg-sfvc784-1-e -period 10 -out build/synth/resources -require_bram 0 -require_no_dsp 0 -bram_count -1 -combinational 0 -dsp_count -1}
+# Vivado backend for scripts/synth.py.
+array set opt {-top {} -part xc7z007sclg400-1 -period 10 -clock_port clk -out build/synth/resources -require_bram 0 -require_no_dsp 0 -bram_count -1 -combinational 0 -dsp_count -1 -threads {}}
 set generics {}
 set sources {}
 for {set i 0} {$i < [llength $argv]} {incr i} {
@@ -21,6 +16,14 @@ for {set i 0} {$i < [llength $argv]} {incr i} {
 }
 if {$opt(-top) eq "" || [llength $sources] == 0} {error "Specify -top MODULE and -- RTL_FILES"}
 if {![string is double -strict $opt(-period)] || $opt(-period) <= 0} {error "Clock period must be positive"}
+if {$opt(-threads) eq "" && $opt(-top) eq "vector_processor"} {set opt(-threads) 1}
+if {$opt(-threads) ne ""} {
+    if {![string is integer -strict $opt(-threads)] || $opt(-threads) < 1 || $opt(-threads) > 8} {
+        error "Thread limit must be an integer from 1 to 8"
+    }
+    set_param general.maxThreads $opt(-threads)
+    puts "Vivado thread limit: [get_param general.maxThreads]"
+}
 set out [file normalize $opt(-out)]
 file mkdir $out
 create_project -in_memory -part $opt(-part)
@@ -30,14 +33,16 @@ foreach source $sources {
 }
 if {!$opt(-combinational)} {
     set fp [open $out/clock.xdc w]
-    puts $fp [format {create_clock -name clk -period %s [get_ports clk]} $opt(-period)]
+    puts $fp [format {create_clock -name %s -period %s [get_ports %s]} [list $opt(-clock_port)] $opt(-period) [list $opt(-clock_port)]]
     close $fp
     read_xdc $out/clock.xdc
 }
 set args [list -top $opt(-top) -part $opt(-part) -mode out_of_context]
+# The RTL defaults to 7-series primitives. Preserve the UltraScale(+) override.
+if {[regexp {^xc(zu|ku|vu|au)} $opt(-part)]} {lappend args -verilog_define ULTRASCALE}
 if {[llength $generics]} {lappend args -generic $generics}
 synth_design {*}$args
-if {!$opt(-combinational) && ![llength [get_ports -quiet clk]]} {error "Top must expose a clock port named clk"}
+if {!$opt(-combinational) && ![llength [get_ports -quiet $opt(-clock_port)]]} {error "Top must expose a clock port named $opt(-clock_port)"}
 report_utilization -file $out/utilization.rpt
 report_utilization -hierarchical -file $out/utilization_hierarchical.rpt
 if {!$opt(-combinational)} {

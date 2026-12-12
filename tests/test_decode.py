@@ -23,8 +23,8 @@ async def operands_controls_and_pc_align(d):
         if wen and wr:
             regs[wr] = data
         a, b, rd = (insn >> 15) & 31, (insn >> 20) & 31, (insn >> 7) & 31
-        current = DEFAULT | (controls or {}) | dict(rs1=a, rs2=b, rd=rd,
-                    immediate=immediate & 0xffffffff, pc=pc, rs1_data=regs[a], rs2_data=regs[b])
+        current = DEFAULT | dict(vector_valid=0) | (controls or {}) | dict(rs1=a, rs2=b, rd=rd,
+                    immediate=immediate & 0xffffffff, pc=pc, rs1_data=regs[a], rs2_data=regs[b], rs3_data=regs[rd])
         d.clk.value = 1
         await Timer(5, units="ns")
         if pending is not None:
@@ -36,6 +36,11 @@ async def operands_controls_and_pc_align(d):
     for r in range(32):
         await cycle(0x13, r*4, controls=dict(reg_write=1, alu_src_b_imm=1),
                     wen=1, wr=r, data=0x10000000 + 17*r)
+    await cycle(0x1ffff << 15 | 0x200b, 128, 0x1ffff,
+                dict(vector_valid=1, vector_funct3=2, vector_funct7=127))
+    await cycle(2 << 25 | 5 << 20 | 4 << 15 | 3 << 7 | 0x100b, 132,
+                controls=dict(vector_valid=1, vector_funct3=1, vector_funct7=2),
+                wen=1, wr=3, data=0xcafe)
     rng = random.Random(85)
     for i in range(180):
         a, b, rd = [rng.randrange(32) for _ in range(3)]

@@ -12,6 +12,9 @@ module main_decoder (
     output reg [1:0] writeback_sel,
     output reg branch, jump, jalr,
     output reg [5:0] branch_type,
+    output reg vector_valid,
+    output reg [2:0] vector_funct3,
+    output reg [6:0] vector_funct7,
     output reg illegal
 );
     localparam [3:0] ADD=0, SUB=1, SLL=2, SLT=3, SLTU=4,
@@ -39,7 +42,11 @@ module main_decoder (
         rs1 <= instruction[19:15];
         rs2 <= instruction[24:20];
         rd <= instruction[11:7];
-        immediate <= immediate_d;
+        vector_valid <= opcode == 7'h0b && !illegal_d;
+        vector_funct3 <= funct3;
+        vector_funct7 <= funct7;
+        immediate <= opcode == 7'h0b && funct3 == 2 && !illegal_d
+                   ? {15'b0, instruction[31:15]} : immediate_d;
         reg_write <= reg_write_d;
         mem_read <= mem_read_d;
         mem_write <= mem_write_d;
@@ -61,6 +68,13 @@ module main_decoder (
         branch_d=0; jump_d=0; jalr_d=0; branch_type_d=0;
         imm_format=NONE; illegal_d=0;
         case (opcode)
+            7'h0b: begin // Xvproc. The rd field names a third source.
+                case (funct3)
+                    0, 1: illegal_d = funct7 > 5;
+                    2: illegal_d = instruction[11:7] != 0;
+                    default: illegal_d = 1;
+                endcase
+            end
             7'b0110111: begin // LUI
                 reg_write_d=1; alu_op_d=COPY_B; alu_src_b_imm_d=1; imm_format=U_IMM;
             end

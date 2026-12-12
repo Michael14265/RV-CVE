@@ -32,3 +32,10 @@ def product(a, b):
 def byte_address(bank, row, lanes):
     """Local byte address for an interleaved bank/row pair."""
     return 4 * (row * lanes + bank)
+
+
+def vector_result(op, a, b):
+    """Reference for signed arithmetic and unsigned bitwise low-half operations."""
+    a, b = a & 0xffff, b & 0xffff
+    x, y = (a ^ 0x8000) - 0x8000, (b ^ 0x8000) - 0x8000
+    return (x+y, x-y, x*y, a & b, a | b, a ^ b)[op] & 0xffffffff

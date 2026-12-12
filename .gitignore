@@ -3,3 +3,5 @@ build/
 .Xil/
 __pycache__/
 *.vcd
+
+/scripts/output/

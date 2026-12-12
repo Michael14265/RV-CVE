@@ -54,26 +54,9 @@ sequential reads, forward/backward branches, consecutive branches, reset
 priority, pipeline draining, and the final ROM word. It uses Icarus and the
 existing `processor/.venv` environment. Override `PYTHON` if needed.
 
-The reusable synthesis script accepts a module and any list of SystemVerilog
-sources. The top must expose a clock called `clk`. For example, from
-`processor/`:
-
-```sh
-vivado -mode batch -nojournal -source scripts/synth_resources.tcl -tclargs \
-  -top fetch -part xczu2eg-sfvc784-1-e -period 10 -out build/synth/fetch \
-  -generic PROGRAM_FILE=/absolute/path/to/programs/fetch.hex \
-  -require_bram 1 -require_no_dsp 1 -- rtl/fetch.sv rtl/imem.sv
-```
-
-Repeat `-generic NAME=VALUE` for additional parameter overrides. The BRAM
-and no-DSP checks are optional and default off for other designs.
-`make synth-fetch` enables both. Make variables `PART` and `CLOCK_PERIOD`
-override the default part and 10 ns period.
-
-Reports, a clock constraint, resource counts, and the synthesized checkpoint
-are written under `processor/build/synth/fetch/`. This is out-of-context
-synthesis, without placement/routing or board I/O constraints. Timing is
-an estimate for internal clocked paths, not a board-level timing guarantee.
+Run `python3 scripts/synth.py fetch --clock-mhz 100` from the repository root.
+Find the reports under `scripts/output/synth/fetch/`. `make synth-fetch` also
+checks for one BRAM and zero DSPs. See [scripts.md](scripts.md) for options.
 
 Validated with cocotb 1.9.2/Icarus and Vivado 2025.1 on
 `xczu2eg-sfvc784-1-e`: the shortened fetch test passes. Synthesis of the

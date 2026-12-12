@@ -1,8 +1,18 @@
 # Xvproc — Custom Vector ISA (V0.3)
 
+The [vector processor](rtl/vector_processor.sv) runs software-scheduled scalar and
+vector instructions. Run `make test-vector` to regenerate and execute the
+[four-lane demo](programs/vector_smoke.S). See [scripts.md](scripts.md) for setup,
+[scalar pipeline timing](README_scalar_core_v1.md) for dependencies and
+[scratchpad details](README_vector_processor.md) for banking and lane behavior.
+
 **Base ISA:** RV32I  
 **Custom opcode:** `custom-0` (`0001011`, `0x0B`)  
 **Instruction width:** 32 bits
+
+The default synthesis target is the Digilent Cora Z7-07S
+(`xc7z007sclg400-1`). Run `make synth-vector-processor` for four lanes or
+`make synth-vector-processor LANES=16` for a 16-lane resource estimate.
 
 ## 1. Instruction Classes
 
@@ -66,65 +76,49 @@
 - `VL` is a 17-bit architectural configuration register.
 - No scalar register writeback.
 
-## 4. Open Decisions
+## 4. Execution and scheduling
 
-- Maximum supported vector length and `VL = 0` behavior.
-- Scratchpad address alignment.
-- Source/destination overlap behavior.
-- Out-of-range memory access behavior.
-- Reset value of `VL`.
-- Illegal-instruction handling.
+The three register-file copies deliver operands together at D2. Vector commands
+advance alongside scalar execution and issue at the same edge as a scalar
+memory request. An older stop prevents younger vector instructions from issuing.
+Each lane uses a single DSP48E1 on the Cora Z7-07S for all six operations. Add, subtract and multiply
+treat the low halves as signed 16-bit operands and return a full 32-bit result.
+Subtraction computes A minus B, including scalar minus vector in `.vx`.
+Bitwise results are zero-extended from 16 bits.
 
-## 5. Next Up — Multiply-Accumulate (MACC) + Complex Multiplication Instructions
+Software must satisfy the following constraints.
 
-Add complex multiply + multiply-accumulate instructions to support FIR filtering and similar DSP kernels.
+- VL resets to zero. Set a positive multiple of `LANECOUNT` before arithmetic.
+  A `vsetvl` and its first arithmetic instruction can be consecutive.
+- Each vector starts at a byte address divisible by `4 * LANECOUNT`.
+  Every range must fit within `2048 * LANECOUNT` bytes. Keep the destination
+  disjoint from both sources. The scalar in `.vx` is a value.
+- Leave four intervening slots after a scalar register producer before
+  consuming its result, including a vector base in the third register port.
+  Keep the existing six NOPs after scalar branches and jumps.
+- During a vector operation, use independent scalar computation or NOPs.
+  Keep other vector commands (including `vsetvl`), scalar memory accesses,
+  global requests and halt outside the busy interval. Hardware provides no
+  interlocks or retries. An instruction issued to busy dispatch is lost.
+  Reserved instruction encodings still fault.
 
-| Proposed `funct7` | Operation | Instructions |
-|---|---|---|
-| `0000110` | MACC | `vmacc.vv`, `vmacc.vx` |
+Let `N = VL / LANECOUNT`. E0 is the first rising edge **after** arithmetic
+issue. Each row transfers one word per lane, with consecutive reads at E0
+through E(N−1). The last write still owns the scratchpad.
 
-**Proposed operation:**
+| Operation | First write | Last write | Intervening scalar slots before the next conflicting instruction |
+|---|---|---|---|
+| MUL | E5 | E(N+4) | N+5 |
+| ADD, SUB, AND, OR, XOR | E4 | E(N+3) | N+4 |
 
-Utilize internal accumulation native to DSP slices on FPGA + final adder tree. 
-3 DSP slice -> Complex multiplication FU. 
+For four lanes and VL=32, leave 13 slots after multiply and 12 after each
+other operation. The demo fills one slot with an independent ADDI and the
+rest with NOPs. It checks a chain of `vmul.vv`, `vadd.vx`, `vsub.vv`,
+then exercises the other forms and changes VL to four before the last multiply.
+The processor test reads all 452 input and output words after halt.
 
+## 5. Future work
 
-# Vector Micro-arch Plan
-Two main modules, vector instr decoder, and vector op dispatch. 
-
-1. Vector Instruction Decoder
-Instructions with the custom opcode will be handled by this unit. The main difficulty here will be that the vector ops require a multi cycle 
-decode, so this unit will need to, on the first cycle, output some stall and reset signals to earlier pipeline stages. On the first cycle it can still then register rs3 and the select signal for the reg mem address input, but then those value will flow back into reg mem / the decode stage instead of advancing forwards. Still should not be that complex with adding the additional signals and an extra pipeline stage with carefully timed control signals.
-We'll need to make sure the signal reaches the PC before PC advances. Worst case we add this as a sep hazard detection unit in the fetch stage which 
-stalls pc there.
-
-2. Vector Control Unit
-This unit will consist mainly of a FSM, and is responsible for control of the vector execution. It will dispatch carefully timed control signals for the
-vector scratchpad and the DSP slices to ensure correct operation. Not entirely decided if the pipeline stalls at this stage or after the decode stall
-whether we allow scalar execution, and rely on our nop insertion for now. This probably makes sense since even though if we don't want our core working
-in parallel, we'll add a lot of nop instructions, it means that later we can have our scalar core working in parallel with our vector core. 
-
-1. vector_decode.sv — Decode stage
-Responsibilities:
-- Decode custom vector instructions (funct3, funct7).
-- Identify .vv, .vx, and vsetvl.
-- Coordinate pipeline stalls and bubbles during operand dispatch.
-- Select rs1/rs2, then rs3, through the register-file read-address mux.
-- Forward decoded control signals and operand-capture enables to the execution controller.
-2. vector_controller.sv — Execute stage
-Responsibilities:
-- Capture rs1 and rs2 values, followed by rs3.
-- Store source/destination addresses, scalar operand, ALU opcode, and vector length.
-- Maintain the element counter and execution FSM.
-- Generate appropriately timed scratchpad read/write enables, bank addresses, ALU controls, and lane enables.
-
-3. Pipeline Control
-In addition, a 3rd module needs to be added, pipeline_control.sv, which will stall the pipeline appropriately (i.e when a vector instruction is detected)
-and keep everything stalled until the vector execution unit signals completion. 
-
-# Verification Plan
-Large set of regression tests. Try to be as comprehensive as possible. Unit tests where appropriate, but prioritize end to end processor tests. i.e
-test every instruction, expected architectural state vs actual arch state, same for vector instructions, along with getting the clean FIR filter
-program running and modeling performance. 
-
-Spend this time carefully documenting pipeline behaviour, necessary nops, timing, etc. 
+The proposed `vmacc.vv` and `vmacc.vx` encoding uses funct7 `0000110`.
+It remains reserved pending DSP accumulation and reduction support. Complex
+multiplication and FIR workloads are future extensions.

@@ -69,7 +69,7 @@ stage is added. The scalar core samples the redirect in fetch at the
 following edge. JAL/JALR do not assert this conditional-branch output.
 
 Fetch integration, JALR bit-0 clearing, PC+4 generation/writeback selection,
-memory access, and minimal halt/fault handling are supplied by `scalar_core_v1.sv`,
+memory access, and minimal halt/fault handling are supplied by `vector_processor.sv`,
 outside this block. There is no
 new stall, forwarding, or flush hardware; software schedules NOPs. The connected scalar core requires six
 NOPs after branches/jumps and four between dependent instructions; see
@@ -104,7 +104,7 @@ cycle, with the pipeline drained at the end.
 
 Simulation results are saved under `build/sim/execute/` and
 `build/sim/decode_execute/`. Vivado reports and a synthesized checkpoint are
-saved under `build/synth/execute/`. `PART` and `CLOCK_PERIOD` can override the
+saved under `scripts/output/synth/execute/`. `PART` and `CLOCK_PERIOD` can override the
 default device and clock period.
 
 ## Measured resources and timing

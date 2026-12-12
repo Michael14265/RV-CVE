@@ -2,7 +2,7 @@
 
 The default scratchpad has **four lanes, four DSPs, and 8 KiB of usable
 memory**. Each lane owns 512 32-bit words. Two physical copies of each bank
-provide two independent FU reads and one shared write, using eight RAMB18E2
+provide two independent FU reads and one shared write, using eight RAMB18E1
 blocks in total. Every write updates both copies.
 
 ## Addressing and lane ownership
@@ -91,24 +91,34 @@ Software loaders and readback tools must use the interleaved address formula.
 
 ## FU operation and scheduling
 
-The existing FU controls remain: `vector_ren`, `vector_wen`,
-`vector_rdaddr_a`, `vector_rdaddr_b`, `vector_wraddr`, and `opcode`.
-With FU ownership, reads fetch both operands from every lane's bank;
-writes store each lane's own DSP result. The write-data choices are scalar
-input, global input, and that lane's DSP output.
+The processor supplies the following controls internally. Standalone
+scratchpad tests drive them directly.
 
-Each DSP multiplies the signed low 16 bits of its two memory operands and
-stores a 32-bit product. `opcode=1` advances all DSP pipeline stages;
-`opcode=0`, or any non-FU owner, freezes them. A result is not automatically
-written to memory.
-
-For an isolated multiply:
-
-| Edge | Action |
+| Signal | Behavior |
 | --- | --- |
-| E0 | FU ownership, `vector_ren=1`: fetch operands |
-| E1–E4 | `opcode=1`: four DSP advances |
-| E5 | `opcode=0`, `vector_wen=1`: store the completed results |
+| `vector_ren`, `vector_rdaddr_a`, `vector_rdaddr_b` | Read both replicas at the given 9-bit rows in all banks |
+| `vector_wen`, `vector_wraddr` | Write each lane's 32-bit result at the given row |
+| `use_scalar_a`, `scalar_a` | Broadcast a 16-bit operand instead of reading operand A from the first replica |
+| `vector_alu_op` | Low three bits of the validated [ISA operation](README.md) |
+| `dsp_enable` | Advance the operand and result registers when the FUs own the scratchpad |
+
+Each lane holds one DSP48E1 in dynamic mode. The multiplier uses its A and B
+inputs. For other operations the right operand occupies the concatenated A/B
+input and the left operand goes through C. One fabric register plus the DSP C
+register aligns the left operand with the two A/B registers. The DSP computes
+C minus A/B for subtraction. Logic operations keep the low 16 bits and clear
+the high half of the word.
+
+Keep the operation and scalar selection stable until the final write.
+In `.vx`, dispatch mirrors B's address on both read ports because the two
+BRAMs share an enable. A single row follows this schedule.
+
+| Edge | Multiply | Add, subtract, logic |
+| --- | --- | --- |
+| E0 | Read operands | Read operands |
+| E1–E3 | Advance DSP | Advance DSP |
+| E4 | Advance DSP | Store P |
+| E5 | Store P | Done |
 
 Pipelined operations can overlap reads, DSP advances, and writes at distinct
 rows. FU writes must not collide with either active read address. Switching
@@ -122,8 +132,8 @@ stages remain frozen until FU advances resume.
 Run from the workspace root:
 
 ```sh
-make -C processor test-rtl
-make -C processor test-mapped test-density
+make test-rtl
+make test-mapped test-density
 ```
 
 The latter command synthesizes the lane and scratchpads at 1, 2, 4, 8, and
@@ -131,27 +141,25 @@ The latter command synthesizes the lane and scratchpads at 1, 2, 4, 8, and
 To run an individual RTL configuration:
 
 ```sh
-cd processor
 .venv/bin/python scripts/sim.py scratchpad --lanes 4
 ```
 
-All **34 test executions passed**: memory and lane tests; three scratchpad
-tests at each of five lane counts, in both RTL and mapped simulation; and
-two density tests. Coverage includes interleaving and boundary rows, both
+Four scratchpad tests run at each of five lane counts in both RTL and mapped
+simulation. They exercise all six operations in both formats. Coverage includes interleaving and boundary rows, both
 external ports, shared-data readback, owner changes between and across edges,
 read-valid routing, ignored requests, reset, noncolliding concurrent reads
 and writes, DSP pipeline freezes, and lane-local writeback through both copies.
 Simulation uses Icarus/cocotb and the actual AMD BRAM/DSP primitive models.
 
-Yosys 0.33, `synth_xilinx -family xcup`, flattened without I/O pads:
+Yosys 0.33, `synth_xilinx -family xc7`, flattened without I/O pads:
 
-| Lanes | LUT cells | Fabric flip-flops | RAMB18E2 | DSP48E2 |
+| Lanes | LUT cells | Fabric flip-flops | RAMB18E1 | DSP48E1 |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 64 | 2 | 2 | 1 |
-| 2 | 140 | 3 | 4 | 2 |
-| **4 (default)** | **240** | **4** | **8** | **4** |
-| 8 | 444 | 5 | 16 | 8 |
-| 16 | 786 | 6 | 32 | 16 |
+| 1 | 167 | 18 | 2 | 1 |
+| 2 | 339 | 35 | 4 | 2 |
+| **4 (default)** | **360** | **68** | **8** | **4** |
+| 8 | 692 | 133 | 16 | 8 |
+| 16 | 1290 | 262 | 32 | 16 |
 
 The flip-flop column excludes registers inside DSP/BRAM primitives. These are
 mapped LUT-cell counts, not Vivado's physical LUT utilization after packing.

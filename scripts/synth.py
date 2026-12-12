@@ -1,75 +1,100 @@
 #!/usr/bin/env python3
-"""Synthesize UltraScale+ datapaths and fail on incorrect primitive mapping."""
-from collections import Counter
-import json
+"""Synthesize a top from rtl/ and write Vivado reports."""
+import argparse
+import math
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def require(condition, message):
-    if not condition:
-        raise SystemExit(message)
-
-
-def check_mapping(path, top, lanes):
-    modules = json.loads(path.read_text())["modules"]
-    cells = modules[top]["cells"]
-    counts = Counter(cell["type"] for cell in cells.values())
-    require(counts["RAMB18E2"] == 2 * lanes, f"wrong BRAM count: {counts}")
-    require(counts["DSP48E2"] == lanes, f"wrong DSP count: {counts}")
-    allowed = re.compile(r"^(RAMB18E2|DSP48E2|LUT[1-6]|MUXF[789]|FDRE|FDSE|FDCE|FDPE|BUFG|INV)$")
-    require(all(allowed.fullmatch(t) for t in counts), f"unexpected cells: {counts}")
-    for name, cell in cells.items():
-        kind = cell["type"]
-        require(kind in modules, f"unresolved cell {name}: {kind}")
-        parameters = cell["parameters"]
-        expected = {}
-        strings = {}
-        if kind == "RAMB18E2":
-            expected = dict(READ_WIDTH_A=36, READ_WIDTH_B=0, WRITE_WIDTH_A=0,
-                            WRITE_WIDTH_B=36, DOA_REG=0, DOB_REG=0)
-            strings = dict(CLOCK_DOMAINS="COMMON", WRITE_MODE_A="READ_FIRST", WRITE_MODE_B="READ_FIRST")
-        elif kind == "DSP48E2":
-            expected = dict(AREG=2, BREG=2, ACASCREG=2, BCASCREG=2, MREG=1, PREG=1,
-                            ADREG=0, DREG=0, CREG=0, ALUMODEREG=0, OPMODEREG=0,
-                            INMODEREG=0, CARRYINREG=0, CARRYINSELREG=0)
-            strings = dict(USE_MULT="MULTIPLY", USE_SIMD="ONE48", AMULTSEL="A", BMULTSEL="B",
-                           A_INPUT="DIRECT", B_INPUT="DIRECT")
-        for key, value in expected.items():
-            require(key in parameters and int(parameters[key], 2) == value,
-                    f"{name}: incorrect {key}")
-        for key, value in strings.items():
-            require(parameters.get(key) == value, f"{name}: incorrect {key}")
-    return dict(
-        lanes=lanes, LUT=sum(n for t, n in counts.items() if re.fullmatch(r"LUT[1-6]", t)),
-        FF=sum(n for t, n in counts.items() if t.startswith("FD")),
-        RAMB18E2=counts["RAMB18E2"], DSP48E2=counts["DSP48E2"], cells=dict(sorted(counts.items()))
-    )
+DEFAULT_PART = "xc7z007sclg400-1"
+PROGRAMS = {
+    "vector_processor": "vector_smoke.hex",
+    "fetch": "fetch.hex",
+    "imem": "fetch.hex",
+}
 
 
 def main():
-    results = {}
-    for name, top, lanes in [("lane", "lane", 1)] + [(f"scratchpad_{n}", "vector_scratchpad", n) for n in (1, 2, 4, 8, 16)]:
-        out = ROOT / "build/synth" / name
-        out.mkdir(parents=True, exist_ok=True)
-        # Relative paths keep the generated script runnable from the repo root.
-        rel = out.relative_to(ROOT)
-        script = "read_verilog -sv rtl/replicated_bram.sv rtl/lane.sv rtl/vector_mem.sv\n"
-        if top == "vector_scratchpad":
-            script += f"chparam -set LANECOUNT {lanes} {top}\n"
-        script += f"synth_xilinx -family xcup -top {top} -flatten -noiopad\n"
-        script += "check -assert\n"
-        script += f"write_json {rel}/mapped.json\nwrite_verilog -noattr {rel}/mapped.v\n"
-        (out / "synth.ys").write_text(script)
-        subprocess.run(["yosys", "-Q", "-T", "-l", str(out / "yosys.log"), "-s", str(out / "synth.ys")],
-                       cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
-        results[name] = check_mapping(out / "mapped.json", top, lanes)
-        (out / "resources.json").write_text(json.dumps(results[name], indent=2) + "\n")
-        print(name, results[name], flush=True)
-    (ROOT / "build/synth/summary.json").write_text(json.dumps(results, indent=2) + "\n")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("top", help="RTL module name")
+    clock = parser.add_mutually_exclusive_group()
+    clock.add_argument("--clock-mhz", type=float, help="target frequency (default: 100 MHz)")
+    clock.add_argument("--period-ns", type=float, help="target period in nanoseconds")
+    clock.add_argument("--combinational", action="store_true", help="resource reports without timing")
+    parser.add_argument("--clock-port", help="clock input name (default: clk)")
+    parser.add_argument("--part", default=DEFAULT_PART)
+    parser.add_argument("--vivado", default="vivado", help="Vivado executable name or path")
+    parser.add_argument("--threads", type=int, choices=range(1, 9), metavar="N",
+                        help="Vivado thread limit from 1 to 8 (vector_processor defaults to 1)")
+    parser.add_argument("--program", type=Path, help="override the ROM image for vector_processor, fetch, or imem")
+    parser.add_argument("--lanes", type=int, help="lane count for vector_processor, vector_dispatch or vector_scratchpad")
+    parser.add_argument("--bram-count", type=int, help="assert this many BRAM primitives")
+    parser.add_argument("--dsp-count", type=int, help="assert this many DSP blocks")
+    args = parser.parse_args()
+
+    sources = sorted((ROOT / "rtl").rglob("*.sv"))
+    module = re.compile(r"(?m)^\s*module\s+" + re.escape(args.top) + r"(?=\s|[\x28#;])")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", args.top) or not any(
+        module.search(re.sub(r"/\*.*?\*/|//[^\n]*", "", source.read_text(), flags=re.S))
+        for source in sources
+    ):
+        parser.error(f"unknown RTL top: {args.top}")
+
+    if args.combinational and args.clock_port is not None:
+        parser.error("--clock-port cannot be used with --combinational")
+    if args.clock_port is not None and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", args.clock_port):
+        parser.error("--clock-port must be an RTL identifier")
+    for value in (args.clock_mhz, args.period_ns):
+        if value is not None and (not math.isfinite(value) or value <= 0):
+            parser.error("clock frequency and period must be positive and finite")
+    period = args.period_ns if args.period_ns is not None else 1000 / (args.clock_mhz or 100)
+    if not math.isfinite(period):
+        parser.error("requested frequency produces an invalid clock period")
+
+    options = []
+    if args.lanes is not None:
+        if args.top not in ("vector_processor", "vector_dispatch", "vector_scratchpad"):
+            parser.error("--lanes requires a top with a LANECOUNT parameter")
+        if args.lanes < 1 or args.lanes & (args.lanes - 1):
+            parser.error("--lanes must be a positive power of two")
+        options += ["-generic", f"LANECOUNT={args.lanes}"]
+    if args.threads is not None:
+        options += ["-threads", str(args.threads)]
+    if args.program is not None and args.top not in PROGRAMS:
+        parser.error("--program is supported for vector_processor, fetch, and imem")
+    if args.top in PROGRAMS:
+        program = args.program or ROOT / "programs" / PROGRAMS[args.top]
+        if not program.is_file():
+            parser.error(f"ROM image does not exist: {program}")
+        options += ["-generic", f"PROGRAM_FILE={program.resolve()}"]
+    for name, count in (("bram", args.bram_count), ("dsp", args.dsp_count)):
+        if count is not None:
+            if count < 0:
+                parser.error(f"--{name}-count must be nonnegative")
+            options += [f"-{name}_count", str(count)]
+
+    vivado = shutil.which(args.vivado)
+    if vivado is None:
+        parser.error(f"Vivado executable not found: {args.vivado}. Set PATH or use --vivado.")
+    directory = ROOT / "scripts/output/synth" / args.top
+    directory.mkdir(parents=True, exist_ok=True)
+    out = Path(tempfile.mkdtemp(prefix="run-", dir=directory))
+    print(f"Vivado output: {out}", flush=True)
+    command = [
+        str(Path(vivado).absolute()), "-mode", "batch", "-nojournal", "-log", str(out / "vivado.log"),
+        "-source", str(ROOT / "scripts/synth_resources.tcl"), "-tclargs",
+        "-top", args.top, "-part", args.part, "-period", str(period),
+        "-clock_port", args.clock_port or "clk", "-combinational", str(int(args.combinational)),
+        "-out", str(out), *options, "--", *map(str, sources),
+    ]
+    try:
+        subprocess.run(command, cwd=out, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"Vivado failed ({error.__class__.__name__}). See {out / 'vivado.log'}\n")
+    print(f"Reports: {out}", flush=True)
 
 
 if __name__ == "__main__":

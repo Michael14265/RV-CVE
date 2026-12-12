@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Run cocotb against actual AMD primitive models, including a mapped netlist."""
 import argparse
-import os
 from pathlib import Path
 import sys
 from cocotb.runner import get_runner
+from primitive_models import verilog_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -14,22 +14,22 @@ parser.add_argument("--vcd", action="store_true", help="write wave.vcd with inte
 args = parser.parse_args()
 if args.lanes < 1 or args.lanes & (args.lanes - 1):
     parser.error("lane count must be a positive power of two")
-vendor = Path(os.environ.get("XILINX_VERILOG", "/opt/Vivado/2025.1/2025.1/data/verilog/src"))
+vendor = verilog_dir()
 rtl = [ROOT / "rtl/replicated_bram.sv", ROOT / "rtl/lane.sv", ROOT / "rtl/vector_mem.sv"]
 top = {"memory": "replicated_bram", "lane": "lane"}.get(args.target, "vector_scratchpad")
 module = {"mapped": "test_scratchpad", "density-mapped": "test_density"}.get(args.target, "test_" + args.target)
 if args.target in ("mapped", "density-mapped"):
     rtl = [ROOT / f"build/synth/scratchpad_{args.lanes}/mapped.v"]
     if not rtl[0].exists():
-        parser.error("mapped netlist missing; run scripts/synth.py first")
-sources = rtl + [vendor / "glbl.v", vendor / "unisims/RAMB18E2.v", vendor / "unisims/DSP48E2.v"]
+        parser.error("mapped netlist missing; run scripts/synth_mapped.py first")
+sources = rtl + [vendor / "glbl.v", vendor / "unisims/RAMB18E1.v", vendor / "unisims/DSP48E1.v"]
 for path in sources:
     if not path.is_file():
         parser.error(f"missing source: {path}; set XILINX_VERILOG if needed")
 build = ROOT / f"build/sim/{args.target}_{args.lanes}"
 resources = ROOT / f"build/synth/scratchpad_{args.lanes}/resources.json"
 if args.target.startswith("density") and not resources.is_file():
-    parser.error("resource report missing; run scripts/synth.py first")
+    parser.error("resource report missing; run scripts/synth_mapped.py first")
 build_args = ["-s", "glbl", "-y", str(vendor / "unisims")]
 if args.vcd:
     build.mkdir(parents=True, exist_ok=True)

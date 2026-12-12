@@ -18,7 +18,7 @@ async def vector_mul_128(d):
     rng = random.Random(seed)
     resources = json.loads(Path(os.environ["RESOURCE_REPORT"]).read_text())
     assert resources["lanes"] == lanes
-    assert resources["DSP48E2"] == lanes and resources["RAMB18E2"] == 2 * lanes
+    assert resources["DSP48E1"] == lanes and resources["RAMB18E1"] == 2 * lanes
     inputs = []
     expected = []
     hex_dir = Path("inputs")
@@ -39,7 +39,8 @@ async def vector_mul_128(d):
         # Reference uses the original Python signed integers, not DUT helpers.
         expected.append([(x * y) & 0xffffffff for x, y in pairs])
 
-    await start(d, "scalar_ren scalar_wen scalar_rdaddr scalar_wraddr scalar_wdata global_ren global_wen global_rdaddr global_wraddr global_wdata access_owner vector_ren vector_wen vector_rdaddr_a vector_rdaddr_b vector_wraddr opcode")
+    await start(d, "scalar_ren scalar_wen scalar_rdaddr scalar_wraddr scalar_wdata global_ren global_wen global_rdaddr global_wraddr global_wdata access_owner vector_ren vector_wen vector_rdaddr_a vector_rdaddr_b vector_wraddr dsp_enable scalar_a use_scalar_a vector_alu_op")
+    d.vector_alu_op.value = 2
     load_cycles = 0
     for bank, words in enumerate(inputs):
         assert len(words) == 256 and all(0 <= word <= 0xffff for word in words)
@@ -60,7 +61,7 @@ async def vector_mul_128(d):
                    vector_rdaddr_a=edge if read else 0,
                    vector_rdaddr_b=128+edge if read else 0,
                    vector_wraddr=256+edge-5 if write else 0,
-                   opcode=int(1 <= edge <= length+3))
+                   dsp_enable=int(1 <= edge <= length+3))
         compute_cycles += 1
         if int(d.vector_ren.value):
             reads.append((edge, int(d.vector_rdaddr_a.value), int(d.vector_rdaddr_b.value)))
@@ -75,7 +76,7 @@ async def vector_mul_128(d):
     readback_rows = []
     for bank in range(lanes):
         for k, want in enumerate(expected[bank]):
-            await tick(d, access_owner=0, vector_wen=0, vector_ren=0, opcode=0,
+            await tick(d, access_owner=0, vector_wen=0, vector_ren=0, dsp_enable=0,
                        scalar_ren=1, scalar_rdaddr=byte_address(bank, 256+k, lanes))
             got = int(d.scalar_rdata.value)
             assert got == want, f"lane {bank}, product {k}: {got:08x} != {want:08x}"
@@ -111,8 +112,8 @@ async def vector_mul_128(d):
         "load_compute_readback_cycles": load_cycles + compute_cycles + readback_cycles,
         "sustained_multiplies_per_cycle": lanes,
         "burst_multiplies_per_cycle": burst_rate,
-        "sustained_multiplies_per_cycle_per_DSP": lanes / resources["DSP48E2"],
-        "burst_multiplies_per_cycle_per_DSP": burst_rate / resources["DSP48E2"],
+        "sustained_multiplies_per_cycle_per_DSP": lanes / resources["DSP48E1"],
+        "burst_multiplies_per_cycle_per_DSP": burst_rate / resources["DSP48E1"],
         "sustained_multiplies_per_cycle_per_LUT": lanes / resources["LUT"],
         "burst_multiplies_per_cycle_per_LUT": burst_rate / resources["LUT"],
         "resources": resources,
@@ -129,7 +130,7 @@ async def vector_mul_128(d):
         f"{report['burst_multiplies_per_cycle_per_LUT']:.6f} whole burst\n"
         f"Scalar loading: {load_cycles} cycles; result readback: {readback_cycles} cycles\n"
         f"Resources: {resources['LUT']} LUTs, {resources['FF']} fabric FFs, "
-        f"{resources['RAMB18E2']} RAMB18E2s, {resources['DSP48E2']} DSP48E2s\n"
+        f"{resources['RAMB18E1']} RAMB18E1s, {resources['DSP48E1']} DSP48E1s\n"
         f"{report['timing_note']}\n"
     )
     Path("density.txt").write_text(summary)

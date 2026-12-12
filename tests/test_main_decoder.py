@@ -67,7 +67,7 @@ async def all_supported_instructions(d):
     assert len(cases) == 31
     for name, insn, imm, controls in cases:
         await capture(d, insn)
-        for signal, expected in (DEFAULT | controls | dict(immediate=imm)).items():
+        for signal, expected in (DEFAULT | controls | dict(vector_valid=0, immediate=imm)).items():
             assert int(getattr(d, signal).value) == expected, (name, signal, expected)
         assert int(d.rs1.value) == (insn >> 15) & 31
         assert int(d.rs2.value) == (insn >> 20) & 31
@@ -94,7 +94,7 @@ async def rejects_unsupported_encodings(d):
         patterns += [(op | (f3 << 12), f3 in legal_f3) for f3 in range(8)]
     # Every unimplemented opcode, including compressed prefixes, MISC-MEM, SYSTEM.
     patterns += [(op, False) for op in range(128)
-                 if op not in {0x03, 0x13, 0x17, 0x23, 0x33, 0x37, 0x63, 0x67, 0x6f}]
+                 if op not in {0x0b, 0x03, 0x13, 0x17, 0x23, 0x33, 0x37, 0x63, 0x67, 0x6f}]
     patterns += [(insn, False) for insn in [0x0ff0000f, 0x0000100f, 0x00000073,
                                             0x00100073, 0x300110f3, 0x30200073, 0xffffffff]]
     for insn, legal in patterns:
@@ -103,3 +103,15 @@ async def rejects_unsupported_encodings(d):
         if not legal:
             for signal in ["reg_write", "mem_read", "mem_write", "branch", "jump", "jalr", "immediate"]:
                 assert int(getattr(d, signal).value) == 0, (hex(insn), signal)
+
+    for f3 in range(8):
+        for f7 in range(128):
+            for rd in (0, 17):
+                word = f7 << 25 | 0x3ff << 15 | f3 << 12 | rd << 7 | 0x0b
+                legal = (f3 < 2 and f7 <= 5) or (f3 == 2 and rd == 0)
+                await capture(d, word)
+                expected = DEFAULT | dict(vector_valid=legal, illegal=not legal,
+                                          vector_funct3=f3, vector_funct7=f7,
+                                          immediate=word >> 15 if legal and f3 == 2 else 0)
+                for name, value in expected.items():
+                    assert int(getattr(d, name).value) == value, (hex(word), name)

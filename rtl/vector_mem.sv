@@ -20,7 +20,9 @@ module vector_scratchpad #(
     output reg global_rvalid,
     input wire vector_ren, vector_wen,
     input wire [8:0] vector_rdaddr_a, vector_rdaddr_b, vector_wraddr,
-    input wire opcode
+    input wire dsp_enable, use_scalar_a,
+    input wire [15:0] scalar_a,
+    input wire [2:0] vector_alu_op
 );
     localparam [1:0] SCALAR=0, GLOBAL=1, FU=2;
     localparam integer BANK_BITS = $clog2(LANECOUNT);
@@ -64,7 +66,8 @@ module vector_scratchpad #(
             .ren(fu_owner ? vector_ren : (external_ren && read_bank == b)),
             .rdaddr_a(read_a), .rdaddr_b(read_b), .wraddr(write_addr),
             .wen(fu_owner ? vector_wen : (external_wen && write_bank == b)),
-            .wdata(wdata), .write_dsp(fu_owner), .opcode(fu_owner && opcode),
+            .wdata(wdata), .write_dsp(fu_owner), .dsp_enable(fu_owner && dsp_enable),
+            .vector_alu_op(vector_alu_op), .use_scalar_a(use_scalar_a), .scalar_a(scalar_a),
             .rdata_a(bank_data[b]), .rdata_b(), .result()
         );
     end

@@ -62,7 +62,7 @@ make -C processor synth-alu VIVADO=/opt/Vivado/2025.1/2025.1/Vivado/bin/vivado
 ```
 
 `PART` can override the synthesis device. Reports and the checkpoint go to
-`build/synth/alu/`. The synthesis helper's `-combinational 1` mode omits
+`scripts/output/synth/alu/`. The synthesis helper's `--combinational` mode omits
 clock constraints and timing reports; its default mode retains the clocked
 fetch/decode workflow.
 
@@ -101,7 +101,7 @@ ADD also computes memory addresses, PC-relative targets, and AUIPC results.
 Multiply/divide are part of the M extension, not required for RV32I.
 
 The following surrounding responsibilities are handled by the word-only
-`scalar_core_v1.sv` or remain limitations as described below. See
+`vector_processor.sv` or remain limitations as described below. See
 [README_scalar_core_v1.md](README_scalar_core_v1.md) for the working core.
 
 - Connect execute's registered `branch_taken_e` and `branch_target_e` outputs

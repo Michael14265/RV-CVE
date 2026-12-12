@@ -2,7 +2,7 @@ PYTHON ?= .venv/bin/python
 
 .PHONY: test test-rtl test-mapped test-density synth
 
-test: test-fetch test-decode test-alu test-execute test-scalar-core test-rtl test-mapped test-density
+test: test-fetch test-decode test-alu test-execute test-scalar-core test-vector test-rtl test-mapped test-density
 
 test-rtl:
 	$(PYTHON) scripts/sim.py memory
@@ -14,7 +14,7 @@ test-rtl:
 	$(PYTHON) scripts/sim.py scratchpad
 
 synth:
-	$(PYTHON) scripts/synth.py
+	$(PYTHON) scripts/synth_mapped.py
 
 test-mapped: synth
 	$(PYTHON) scripts/sim.py mapped --lanes 1
@@ -29,24 +29,23 @@ test-density: synth
 
 # Override VIVADO if the executable is not on PATH.
 VIVADO ?= vivado
-PART ?= xczu2eg-sfvc784-1-e
+PART ?= xc7z007sclg400-1
 CLOCK_PERIOD ?= 10
+LANES ?= 4
 
 .PHONY: test-alu synth-alu
 test-alu:
 	$(PYTHON) scripts/test_alu.py
 
 synth-alu:
-	mkdir -p build/synth/alu
-	$(VIVADO) -mode batch -nojournal -log build/synth/alu/vivado.log -source scripts/synth_resources.tcl -tclargs -top alu -part $(PART) -combinational 1 -out build/synth/alu -bram_count 0 -require_no_dsp 1 -- rtl/alu.sv
+	$(PYTHON) scripts/synth.py alu --vivado "$(VIVADO)" --part "$(PART)" --combinational --bram-count 0 --dsp-count 0
 
 .PHONY: test-fetch synth-fetch
 test-fetch:
 	$(PYTHON) scripts/test_fetch.py
 
 synth-fetch:
-	mkdir -p build/synth/fetch
-	$(VIVADO) -mode batch -nojournal -log build/synth/fetch/vivado.log -source scripts/synth_resources.tcl -tclargs -top fetch -part $(PART) -period $(CLOCK_PERIOD) -out build/synth/fetch -generic "PROGRAM_FILE=$(CURDIR)/programs/fetch.hex" -require_bram 1 -bram_count 1 -require_no_dsp 1 -- rtl/fetch.sv rtl/imem.sv
+	$(PYTHON) scripts/synth.py fetch --vivado "$(VIVADO)" --part "$(PART)" --period-ns "$(CLOCK_PERIOD)" --bram-count 1 --dsp-count 0
 
 .PHONY: test-decode
 test-decode:
@@ -54,24 +53,31 @@ test-decode:
 
 .PHONY: synth-decode
 synth-decode:
-	mkdir -p build/synth/decode
-	$(VIVADO) -mode batch -nojournal -log build/synth/decode/vivado.log -source scripts/synth_resources.tcl -tclargs -top decode -part $(PART) -period $(CLOCK_PERIOD) -out build/synth/decode -bram_count 2 -require_no_dsp 1 -- rtl/main_decoder.sv rtl/register_file.sv rtl/decode.sv
+	$(PYTHON) scripts/synth.py decode --vivado "$(VIVADO)" --part "$(PART)" --period-ns "$(CLOCK_PERIOD)" --bram-count 3 --dsp-count 0
 
 .PHONY: test-execute synth-execute
 test-execute:
 	$(PYTHON) scripts/test_execute.py
 
 synth-execute:
-	mkdir -p build/synth/execute
-	$(VIVADO) -mode batch -nojournal -log build/synth/execute/vivado.log -source scripts/synth_resources.tcl -tclargs -top execute -part $(PART) -period $(CLOCK_PERIOD) -out build/synth/execute -bram_count 0 -require_no_dsp 1 -- rtl/alu.sv rtl/execute.sv
+	$(PYTHON) scripts/synth.py execute --vivado "$(VIVADO)" --part "$(PART)" --period-ns "$(CLOCK_PERIOD)" --bram-count 0 --dsp-count 0
 
 .PHONY: scalar-programs test-scalar-core synth-scalar-core
 scalar-programs:
 	$(PYTHON) scripts/build_scalar_programs.py
 
 test-scalar-core: scalar-programs
-	$(PYTHON) scripts/test_scalar_core.py
+	$(PYTHON) scripts/test_processor.py
 
-synth-scalar-core: scalar-programs
-	mkdir -p build/synth/scalar_core_v1
-	$(VIVADO) -mode batch -nojournal -log build/synth/scalar_core_v1/vivado.log -source scripts/synth_resources.tcl -tclargs -top scalar_core_v1 -part $(PART) -period $(CLOCK_PERIOD) -out build/synth/scalar_core_v1 -generic "PROGRAM_FILE=$(CURDIR)/programs/scalar_smoke.hex" -bram_count 11 -dsp_count 4 -- rtl/scalar_core_v1.sv rtl/fetch.sv rtl/imem.sv rtl/decode.sv rtl/main_decoder.sv rtl/register_file.sv rtl/execute.sv rtl/alu.sv rtl/vector_mem.sv rtl/lane.sv rtl/replicated_bram.sv
+.PHONY: vector-programs test-vector synth-vector-processor
+vector-programs:
+	$(PYTHON) scripts/build_vector_program.py
+
+test-vector: vector-programs
+	$(PYTHON) scripts/test_dispatch.py
+	$(PYTHON) scripts/test_processor.py --vector
+
+synth-scalar-core: synth-vector-processor
+synth-vector-processor: vector-programs
+	$(PYTHON) scripts/synth.py vector_processor --vivado "$(VIVADO)" --part "$(PART)" \
+		--period-ns "$(CLOCK_PERIOD)" --lanes $(LANES) --bram-count $$((4 + 2 * $(LANES))) --dsp-count $(LANES) $(if $(SYNTH_THREADS),--threads "$(SYNTH_THREADS)")

@@ -7,7 +7,10 @@ module decode (
     input wire [4:0] wb_rd,
     input wire [31:0] wb_data,
     output reg [31:0] pc,
-    output wire [31:0] rs1_data, rs2_data,
+    output wire [31:0] rs1_data, rs2_data, rs3_data,
+    output reg vector_valid,
+    output reg [2:0] vector_funct3,
+    output reg [6:0] vector_funct7,
     output reg [4:0] rs1,
     output reg [4:0] rs2,
     output reg [4:0] rd,
@@ -41,7 +44,9 @@ module decode (
     wire jump_d1;
     wire jalr_d1;
     wire [5:0] branch_type_d1;
-    wire illegal_d1;
+    wire illegal_d1, vector_valid_d1;
+    wire [2:0] vector_funct3_d1;
+    wire [6:0] vector_funct7_d1;
     main_decoder control (
         .clk(clk), .instruction(instruction),
         .rs1(rs1_d1),
@@ -59,14 +64,19 @@ module decode (
         .jump(jump_d1),
         .jalr(jalr_d1),
         .branch_type(branch_type_d1),
+        .vector_valid(vector_valid_d1),
+        .vector_funct3(vector_funct3_d1), .vector_funct7(vector_funct7_d1),
         .illegal(illegal_d1)
     );
     register_file registers (
-        .clk(clk), .rs1(instruction[19:15]), .rs2(instruction[24:20]),
+        .clk(clk), .rs1(instruction[19:15]), .rs2(instruction[24:20]), .rs3(instruction[11:7]),
         .wb_wen(wb_wen), .wb_rd(wb_rd), .wb_data(wb_data),
-        .rs1_data(rs1_data), .rs2_data(rs2_data)
+        .rs1_data(rs1_data), .rs2_data(rs2_data), .rs3_data(rs3_data)
     );
     always @(posedge clk) begin
+        vector_valid <= vector_valid_d1;
+        vector_funct3 <= vector_funct3_d1;
+        vector_funct7 <= vector_funct7_d1;
         pc_d1 <= instruction_pc;
         pc <= pc_d1;
         rs1 <= rs1_d1;
