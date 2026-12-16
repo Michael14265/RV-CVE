@@ -1,13 +1,15 @@
 # Custom Vector Instructions
 
-The [vector processor](rtl/vector_processor.sv) runs software-scheduled scalar and
-vector instructions. Run `make test-vector` to regenerate and execute the
-[four-lane demo](programs/vector_smoke.S). See [scripts.md](scripts.md) for setup,
-[scalar pipeline timing](README_scalar_core_v1.md) for dependencies and
-[scratchpad details](README_vector_processor.md) for banking and lane behavior.
+The [vector processor](rtl/vector_processor.sv) runs software-scheduled scalar
+and vector instructions. Follow the [simulation setup](README.md#testing),
+then run `make test-vector` to regenerate and execute the
+[four-lane demo](programs/vector_smoke.S). The [scalar example](programs/scalar_control.S)
+shows how to schedule register dependencies and branches. The
+[scratchpad diagram](docs/vector-scratchpad.png) shows how memory banks
+connect to the execution lanes.
 
-**Base ISA:** RV32I  
-**Custom opcode:** `custom-0` (`0001011`, `0x0B`)  
+**Base ISA:** RV32I subset\
+**Custom opcode:** `custom-0` (`0001011`, `0x0B`)\
 **Instruction width:** 32 bits
 
 The default synthesis target is the Digilent Cora Z7-07S
@@ -53,7 +55,7 @@ The default synthesis target is the Digilent Cora Z7-07S
 | `rs2` | Source B base address | Source B base address |
 | `rs3` | Destination base address | Destination base address |
 
-- `rs3` occupies conventional `rd` bits `[11:7]` and is read as a third source register.
+- `rs3` occupies bits `[11:7]`, normally used for `rd`, and is read as a third source register.
 - No scalar register writeback.
 - Sources: lower 16 bits of each 32-bit word.
 - Results: 32-bit words.
@@ -73,6 +75,6 @@ The default synthesis target is the Digilent Cora Z7-07S
 **Instruction:** `vsetvl`
 
 - `VL = zero_extend(imm[16:0])`
-- Bits `[11:7]` reserved; encode as zero.
+- Bits `[11:7]` are reserved and must be set to zero.
 - `VL` is a 17-bit architectural configuration register.
 - No scalar register writeback.
