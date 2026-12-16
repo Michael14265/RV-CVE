@@ -126,9 +126,10 @@ share of the LUT usage as the number of banks increased).
 
 On the RHS of the diagram, you can also see the design of the adder 
 tree for implementation of the VMACC instruction, essential for
-implementation of DSP filter operations. 
-
-## Hazard Handling (or lack thereof)
+implementation of DSP filter operations. The needed structure is 
+relatively simple, as DSP slices support MACC operations natively,
+so the final adder tree is only required for a final reduction 
+between the partial sum calculated by each lane. 
 
 ## Testing
 Testing was done with cocotb and Icarus Verilog, covering individual
@@ -158,6 +159,10 @@ Quadrupling the number of lanes roughly doubled the LUT usage
 of the processor, with each additional lane using two 18 Kb BRAMs
 and one DSP slice. These are out-of-context synthesis estimates
 before placement and routing.
+
+These initial results are encouraging, as LUT usage is relatively
+modest, the scaling with the number of lanes is minimal, and the
+processor was able to run an FIR filter successfully.
 
 ## Future Work
 The next step in development of this processor is to begin testing
