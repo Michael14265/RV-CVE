@@ -38,6 +38,8 @@ module main_decoder (
 
     // Egress stage: all fields belong to the same sampled instruction.
     // No reset or enable; every rising edge captures a new decode result.
+    // Q: Should we add appendixes that make it more clear what each reg does? i.e _o for outputs
+    // Q: Should we use always_comb and always_ff instead of @?
     always @(posedge clk) begin
         rs1 <= instruction[19:15];
         rs2 <= instruction[24:20];
@@ -45,8 +47,9 @@ module main_decoder (
         vector_valid <= opcode == 7'h0b && !illegal_d;
         vector_funct3 <= funct3;
         vector_funct7 <= funct7;
+
         immediate <= opcode == 7'h0b && funct3 == 2 && !illegal_d
-                   ? {15'b0, instruction[31:15]} : immediate_d;
+                   ? {15'b0, instruction[31:15]} : immediate_d; // Q: More efficient way to do this?
         reg_write <= reg_write_d;
         mem_read <= mem_read_d;
         mem_write <= mem_write_d;
@@ -66,7 +69,7 @@ module main_decoder (
         alu_op_d=ADD; alu_src_a_pc_d=0; alu_src_b_imm_d=0;
         writeback_sel_d=WB_ALU;
         branch_d=0; jump_d=0; jalr_d=0; branch_type_d=0;
-        imm_format=NONE; illegal_d=0;
+        imm_format=NONE; illegal_d=0; // Q: Is illegal_d worth checking based on my "simplify hw by pushing checking to compiler / programmer responsibility?"
         case (opcode)
             7'h0b: begin // Xvproc. The rd field names a third source.
                 case (funct3)
@@ -75,7 +78,7 @@ module main_decoder (
                     default: illegal_d = 1;
                 endcase
             end
-            7'b0110111: begin // LUI
+            7'b0110111: begin // LUI // Q: Replace Raw opcodes from RiscV with an enum or similar?
                 reg_write_d=1; alu_op_d=COPY_B; alu_src_b_imm_d=1; imm_format=U_IMM;
             end
             7'b0010111: begin // AUIPC
@@ -103,7 +106,7 @@ module main_decoder (
                     default: illegal_d=1;
                 endcase
             end
-            7'b0000011: begin // LW only
+            7'b0000011: begin // LW only (Q: Wait so we don't support hw or byte accesses? Doest this mean we don't implement RiscV properly?)
                 reg_write_d=1; mem_read_d=1; writeback_sel_d=WB_MEM;
                 alu_src_b_imm_d=1; imm_format=I_IMM;
                 if (funct3 != 3'b010) illegal_d=1;
@@ -160,6 +163,7 @@ module main_decoder (
     end
 endmodule
 
+// Q: Separate file?
 // Standard RV32I I/S/B/U/J reconstruction, including branch/jump low zero bit.
 module immediate_extend (
     input wire [31:0] instruction,

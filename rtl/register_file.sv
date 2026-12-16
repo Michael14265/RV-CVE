@@ -1,6 +1,7 @@
 `default_nettype none
 // Three replicated BRAMs, three read ports, one shared write port.
 // D1: synchronous reads and forwarding metadata. D2: registered outputs.
+// Q: Need to go more in-depth on this later. 
 module register_file (
     input wire clk,
     input wire [4:0] rs1, rs2, rs3,

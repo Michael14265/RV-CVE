@@ -7,7 +7,8 @@ from cocotb.triggers import Timer
 
 @cocotb.test()
 async def program_and_restart(d):
-    expected = json.loads(Path(os.environ['PROGRAM_EXPECTED']).read_text())
+    program = Path(os.environ['PROGRAM_EXPECTED'])
+    expected = json.loads(program.read_text())
     for name in 'global_ren global_wen global_rdaddr global_wraddr global_wdata'.split():
         getattr(d, name).value = 0
     d.clk.value = 0
@@ -40,6 +41,9 @@ async def program_and_restart(d):
                 break
         else:
             assert False, 'Program did not halt'
+        halt_cycles = {'scalar_smoke': 31, 'scalar_control': 164}
+        if program.stem in halt_cycles:
+            assert cycle + 1 == halt_cycles[program.stem], (program.stem, cycle + 1)
         assert int(d.fault.value) == expected['fault'], (cycle, int(d.fault_pc.value))
         assert int(d.fault_pc.value) == expected['labels'][expected['fault_label']]
         assert writes == expected['writes'], (writes, expected['writes'])

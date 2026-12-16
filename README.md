@@ -1,159 +1,178 @@
-# Xvproc — Custom Vector ISA (V0.3)
+# RV-CVE: An FPGA-Optimized RISC-V Processor with a Custom Vector Engine
 
-The [vector processor](rtl/vector_processor.sv) runs software-scheduled scalar and
-vector instructions. Run `make test-vector` to regenerate and execute the
-[four-lane demo](programs/vector_smoke.S). See [scripts.md](scripts.md) for setup,
-[scalar pipeline timing](README_scalar_core_v1.md) for dependencies and
-[scratchpad details](README_vector_processor.md) for banking and lane behavior.
+## Overview
+This repo contains RTL design for a RISC-V processor optimized
+for FPGA systems, that contains a custom vector execution engine
+and instructions, for efficient exploitation of DLP using the
+native resources of an FGPA.
 
-**Base ISA:** RV32I  
-**Custom opcode:** `custom-0` (`0001011`, `0x0B`)  
-**Instruction width:** 32 bits
+## Project Motivation
+The personal motivation for this project stems from initial work
+done on attempting to re-create the eGPU, designed and presented
+by Martin Langhammar in a series of papers, and implement an 802.11
+RX chain using a series of these cores in parallel. The essential
+motivation for the eGPU (that I could grasp) is an efficiently
+designed, DLP focused processor for FPGA systems, that is able
+to sustain very high clock frequencies and using as few of the 
+on-board resources as possible. This efficient would hypothetically
+enable packing of large numbers of these cores onto a single FPGA,
+enhancing the computational capability. 
 
-The default synthesis target is the Digilent Cora Z7-07S
-(`xc7z007sclg400-1`). Run `make synth-vector-processor` for four lanes or
-`make synth-vector-processor LANES=16` for a 16-lane resource estimate.
+While attempting to implement various 802.11 RX focused kernels on
+a re-creation of the eGPU, I found a substantial portion of the
+programs were running sequential operations, making poor usage of
+the GPU style processor resources. In addition, at the same time I
+was reading into vector architectures and the ability of the RISC-V
+ISA to implement custom instructions for DSAs.
 
-## 1. Instruction Classes
+This led me to an alternative architecture that I wanted to 
+investigate in this project, meeting the following requirements.
+This processor would have the following features.
 
-| `funct3` | Instruction |
-|---|---|
-| `000` | Vector-vector (`.vv`) |
-| `001` | Vector-scalar (`.vx`) |
-| `010` | Vector length configuration (`vsetvl`) |
-| `011–111` | Reserved |
+1. Implement this processor using an extension of the RISC-V ISA.
+One of the hurdles to adoption of DSA that I've seen (in my 
+admittedly limited experience) is that they introduce new 
+programming and architectural paradigms that must be learned by
+anyone seeking to use these DSAs. This is a necessary evil to a
+certain extent, as significant performance improvements require
+inventiveness and creative approaches to long standing problems,
+but the more a DSA builds off an established and known paradigm,
+the easier it will be to use by a greater number of people. This led
+me to seek to implement this architecture off of RISC-V, as the use
+of an established ISA as the basis would be more intuitive for the
+general run of people than a entirely custom ISA, and it would
+provide a greater number of premade compiler tools for later 
+development.
 
-## 2. Vector Arithmetic Instructions
+2. Utilize vector based execution for exploitation of DLP.
+One of the core problems I had initially using the GPU programming
+paradigm for many of the 802.11 RX algorithms was large segments
+of purely sequential operations. Vector processing seemed an 
+interesting solution to this, as vector processors typically tie sequential datapaths alongside the vector execution engine, so it
+seemed to potentially enable more efficient execution of scalar
+operations. 
 
-**R-type-shaped encoding:**
+3. Combine the processor memory unit with the idea of a vector scratchpad.
+This is the most architecturally unique feature this project implements, although it has been implemented previously in architectures like the VectorBlox MXP, which implements a vector
+processor on FPGA using a vector scratchpad and multiple lanes. The key idea here is that with these types of application specific
+programs, the key challenge is meeting the high throughput 
+requirements of DSP algorithms. For example, a typical 802.11 RX
+chain might have a sample rate of 20 MSPS, and so must be able to 
+process a sample at that incoming rate. The typical design of a
+vector processor, with a separate set of vector registers, would
+incur a substantial overhead due to the necessity of vector load 
+and store operations surround a vector arithmetic instruction. 
+This is usually amortized by the length of general purpose programs
+that vector processors usually implement / are optimized for, but
+for a small, appplication specific program, a vector execution unit
+that reads directly from memory is worth investigating for it's 
+elimination of the need for these setup instructions. 
 
-```text
- 31:25    24:20  19:15  14:12  11:7    6:0
-+---------+------+------+------+------+---------+
-| funct7  | rs2  | rs1  |funct3| rs3  | 0001011 |
-+---------+------+------+------+------+---------+
-```
+4. Minimize LUT usage.
+This goal stems largely from what I've derived of Langhammar's work,
+where a large emphasis is placed on minimizing area usage of soft
+processor systems in order to enable more of the processors to be
+implemented in a single FPGA system. In particular, FPGA systems
+tend to be LUT constrained rather than BRAM or DSP slice 
+constrained, so this processor focused on minimizing LUT usage, and
+maximizing utilization of hard resources like BRAM and DSP slices.
 
-| `funct7` | Operation | Instructions |
-|---|---|---|
-| `0000000` | ADD | `vadd.vv`, `vadd.vx` |
-| `0000001` | SUB | `vsub.vv`, `vsub.vx` |
-| `0000010` | MUL | `vmul.vv`, `vmul.vx` |
-| `0000011` | AND | `vand.vv`, `vand.vx` |
-| `0000100` | OR | `vor.vv`, `vor.vx` |
-| `0000101` | XOR | `vxor.vv`, `vxor.vx` |
-| `0000110` | MACC reduction | `vmacc.vv`, `vmacc.vx` |
-| Others | Reserved | — |
+In addition, I noticed that the lane structure I ended up using,
+i.e the direct connection of a 2R1W port memory unit, implemented
+using BRAM, and a DSP slice, made for a very efficient structure
+for computation, as it allows for fully pipelined operand reads,
+computation, and writeback without the inherent need for LUTs. 
+(Obviously for real systems a degree of multiplexing is required,
+introducing LUTs.)
 
-**Register semantics:**
+## Micro-architecture
+This processor was implemented off of a recent paper written by 
+Martin Langhammar, "Minimum RISC-V: Maximum FPGA Efficiency".
+In this paper, he introduces an efficient scalar RISC-V processor
+implementation for FPGA. It deviates slightly from the standard
+5 stage pipeline, introudcing a total of 8 stages, as one of his
+goals was to sustain high clock frequencies, and the abundance
+of registers within FPGA systems meant that there was not a 
+significant additional cost to doing so. 
 
-| Field | `.vv` | `.vx` |
-|---|---|---|
-| `rs1` | Source A base address | Scalar operand |
-| `rs2` | Source B base address | Source B base address |
-| `rs3` | Destination base address | Destination base address |
+![Processor pipeline showing the scalar datapath, vector dispatch unit and shared scratchpad](docs/processor.png)
 
-- `rs3` occupies conventional `rd` bits `[11:7]` and is read as a third source register.
-- No scalar register writeback.
-- Sources: lower 16 bits of each 32-bit word.
-- Results: 32-bit words.
-- Vector length (`VL`) determines the number of elements processed.
+The major changes made to the initial scalar core lie primarily
+in the inclusion of a vector dispatch unit, and the vector 
+scratchpad and execution unit in place of standard D-mem. 
+The vector dispath unit takes as input rs1-3 (3 ported register
+memory is used in this design to allow for the selected vector
+instructions) and the decoded instruction forwarded from the decode
+stage. The dispath unit stores the vector length register, and on
+receiving a valid vector instruction, will dispatch the necessary
+control signals to the vector execution unit and scratchpad to 
+perform the vector operation.
 
-## 3. Vector Length Configuration
+[![Four-lane vector scratchpad showing the connection between each memory bank and its DSP slice](docs/vector-scratchpad-overview.png)](docs/vector-scratchpad.png)
 
-**Custom immediate encoding:**
+The above diagram showcases the structure of the vector memory and
+execution unit. A lane refers to a replicated BRAM unit and it's
+direct connection to a DSP slice. The memory unit is implemented
+as interleaved banked memory, with the scalar core having access
+to the full memory array, and each DSP slice only able to read and
+write to it's specific bank. This means that all vector operations
+must be aligned according to the number of lanes, and the output
+vector must be accordingly aligned. This simplifed the design and
+reduced the need for a crossbar or alignment network, which is
+typically a large source of LUT usage (see Langhammer's paper
+"Banked Memories for Soft SIMT Processors". In these processors,
+the crossbards and hazard handling tended to represent the lion's
+share of the LUT usage as the number of banks increased).
 
-```text
- 31:15          14:12  11:7    6:0
-+---------------+------+------+---------+
-| imm[16:0]     | 010  | RSVD | 0001011 |
-+---------------+------+------+---------+
-```
+On the RHS of the diagram, you can also see the design of the adder 
+tree for implementation of the VMACC instruction, essential for
+implementation of DSP filter operations. 
 
-**Instruction:** `vsetvl`
+## Hazard Handling (or lack thereof)
 
-- `VL = zero_extend(imm[16:0])`
-- Bits `[11:7]` reserved; encode as zero.
-- `VL` is a 17-bit architectural configuration register.
-- No scalar register writeback.
+## Testing
+Testing was done with cocotb and Icarus Verilog, covering individual
+modules and scalar and vector programs running on the full processor.
+The vector multiply-accumulate instruction was tested using a 64-tap
+FIR filter on four lanes. The [testbench](tests/test_vmacc.py) compares
+each lane's partial sums and the final results read back from the
+scratchpad with values computed in Python.
 
-## 4. Execution and scheduling
+The scratchpad was tested with 1, 2, 4, 8 and 16 lanes, both
+in RTL and after synthesis with Yosys. All 109 tests passed across
+46 simulation runs. See [scripts.md](scripts.md#run-simulations)
+for instructions on running `make test`.
 
-The three register-file copies deliver operands together at D2. Vector commands
-advance alongside scalar execution and issue at the same edge as a scalar
-memory request. An older stop prevents younger vector instructions from issuing.
-Each lane uses a single DSP48E1 on the Cora Z7-07S for all seven operations. Add, subtract and multiply
-treat the low halves as signed 16-bit operands and return a full 32-bit result.
-Subtraction computes A minus B, including scalar minus vector in `.vx`.
-Bitwise results are zero-extended from 16 bits.
+## Results
+The full processor was [synthesized](scripts.md#synthesize-the-vector-processor)
+for the Cora Z7-07S (`xc7z007sclg400-1`) using Vivado 2025.1.
+Both configurations used a 100 MHz clock constraint, 36-bit partial
+sums and the same four-lane test program for comparison.
 
-Software must satisfy the following constraints.
+| Lanes | Slice LUTs | Flip-flops | RAMB18E1 | DSP48E1 | Worst setup slack |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 1,373 | 844 | 12 | 4 | +1.712 ns |
+| 16 | 2,729 | 1,525 | 36 | 16 | +2.960 ns |
 
-- VL resets to zero. Set a positive multiple of `LANECOUNT` before arithmetic.
-  A `vsetvl` and its first arithmetic instruction can be consecutive.
-- Each vector starts at a byte address divisible by `4 * LANECOUNT`.
-  Every range must fit within `2048 * LANECOUNT` bytes. Keep the destination
-  disjoint from both sources. The scalar in `.vx` is a value.
-- Leave four intervening slots after a scalar register producer before
-  consuming its result, including a vector base in the third register port.
-  Keep the existing six NOPs after scalar branches and jumps.
-- During a vector operation, use independent scalar computation or NOPs.
-  Keep other vector commands (including `vsetvl`), scalar memory accesses,
-  global requests and halt outside the busy interval. Hardware provides no
-  interlocks or retries. An instruction issued to busy dispatch is lost.
-  Reserved instruction encodings still fault.
+Quadrupling the number of lanes roughly doubled the LUT usage
+of the processor, with each additional lane using two 18 Kb BRAMs
+and one DSP slice. These are out-of-context synthesis estimates
+before placement and routing.
 
-Let `N = VL / LANECOUNT` and `L = log2(LANECOUNT)`. E0 is the first rising edge **after** arithmetic
-issue. Each row transfers one word per lane, with consecutive reads at E0
-through E(N−1). The last write still owns the scratchpad.
+## Future Work
+The next step in development of this processor is to begin testing
+it's ability to run useful DSP algorithms. Working on an 802.11 
+transceiver for the last year, I'm most familiar with that protocol,
+and will likely begin with some of the core IP blocks used in the RX
+chain, particularly packet detection and equalization. They will
+also introduce the need to integrate specialized arithmetic units, 
+as certain packet detection algorithms may require division. 
 
-| Operation | First write | Last write | Intervening scalar slots before the next conflicting instruction |
-|---|---|---|---|
-| MUL | E5 | E(N+4) | N+5 |
-| MACC | E(N+4+L) | E(N+4+L) | N+5+L |
-| ADD, SUB, AND, OR, XOR | E4 | E(N+3) | N+4 |
-
-For four lanes and VL=32, leave 13 slots after multiply and 12 after each
-other elementwise operation. The demo fills one slot with an independent ADDI and the
-rest with NOPs. It checks a chain of `vmul.vv`, `vadd.vx`, `vsub.vv`,
-then exercises the other forms and changes VL to four before the last multiply.
-The processor test reads all 452 input and output words after halt.
-
-## 5. VMACC and the 64-tap FIR
-
-`vmacc.vv rs3, rs1, rs2` computes a fresh signed dot product over VL pairs.
-`vmacc.vx` broadcasts the low 16 bits of rs1. Both write **one word** to the
-word-aligned scratchpad byte address in rs3. This address may select any
-bank. The destination word must be outside the source ranges. No previous
-destination value or DSP state contributes.
-
-Each lane accumulates in its DSP's signed 48-bit P register. Software must
-choose a compile-time `MACC_WIDTH` (default 36, maximum 48) large enough for
-each final lane sum. The tree interprets the low `MACC_WIDTH` bits as signed,
-so a partial that does not fit wraps. A conservative width for full-scale
-signed 16-bit operands is `32 + ceil(log2(N))`. Each level adds one bit.
-The total width must be at least 32 bits. The result is the top 32 bits of
-the final sum, equivalent to an arithmetic right shift by
-`MACC_WIDTH + L - 32`. Negative values round toward minus infinity.
-
-Run `make test-vmacc` to generate and simulate [fir64.S](programs/fir64.S).
-The four-lane ROM stores 68 samples (newest first) and 64 coefficients.
-Two windows four samples apart produce consecutive output words. The ROM
-also exercises a scalar broadcast, a single row, ordinary multiply before
-VMACC and ordinary add afterward.
-
-| Edge | Four lanes, VL=64 |
-|---|---|
-| E0–E15 | Read 16 rows of samples and taps |
-| E4 | Initialize each P register with the first valid product |
-| E5–E19 | Accumulate the next 15 products per DSP |
-| E20 | Register two signed 37-bit pair sums |
-| E21 | Register the signed 38-bit sum |
-| E22 | Store bits `[37:6]` to one bank, completing 23 busy cycles |
-
-The [processor test](tests/test_vmacc.py) compares every running P value
-against Python, checks the full sum, verifies the scalar loads and reads
-back all inputs, results and guard words. Its first FIR window sums to
-−26,775,117,971 and writes −418,361,219 at byte address 532. The next writes
-−413,756,415 at 536. See `build/sim/fir64/fir_readback.csv` after running the
-test and [adder tree measurements](README_vector_processor.md#reduction-tree).
+If the development of some of the more complex / computation heavy
+algorithms used in the 802.11 RX chain goes well, I then expect to 
+attempt to try running the full 802.11 RX chain directly on FPGA
+using these cores. One of the biggest design decisions at this point
+will be the interconnect strategy used. AXIS connections lend
+themselves naturally to DSP pipelines, but for a more multiprocessor
+oriented architecture, a shared memory bus enable more efficient
+data movement between processors. 

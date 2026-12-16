@@ -59,7 +59,7 @@ def main():
         slots = schedule_slots(op, vl, bases[4+i], bases[lhs], bases[rhs])
         p.emit('addi', 20, 0, i+1)  # useful scalar work while the lanes run
         p.nops(slots-1)
-    p.emit('lw', 21, 16, 12)  # earliest legal memory request after the final write
+    p.emit('lw', 21, 16, 12)  # Keep the original padding. LW could start one slot earlier.
     p.label('stop')
     p.emit('ebreak')
     p.emit('vmul.vv', 4, 1, 2)  # must never issue

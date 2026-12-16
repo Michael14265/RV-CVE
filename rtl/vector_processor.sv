@@ -7,45 +7,46 @@ module vector_processor #(
     parameter integer MACC_WIDTH = 36
 ) (
     input wire clk, rst,
-    input wire global_ren, global_wen,
+    input wire global_ren, global_wen, // Q: Get rid of global access? processor is self contained for now
     input wire [ADDR_WIDTH-1:0] global_rdaddr, global_wraddr,
     input wire [31:0] global_wdata,
     output wire [31:0] global_rdata,
     output wire global_rvalid,
-    output wire halted, fault,
-    output wire [31:0] fault_pc,
+    output reg halted, fault,
+    output reg [31:0] fault_pc,
     output wire wb_wen,
     output wire [4:0] wb_rd,
     output wire [31:0] wb_data
 );
-    wire [31:0] fetch_pc, instruction, instruction_pc, decode_instruction, redirect_target;
-    wire redirect, commit;
-    wire [31:0] d_pc, e_pc, d_rs1, d_rs2, d_rs3, e_rs1, e_rs2, d_imm, e_imm, e_result;
+    wire [31:0] instruction, instruction_pc, redirect_target;
+    wire f_valid, f_fault, d_valid, d_fault, d_ebreak, e_valid, e_fault, e_ebreak;
+    wire redirect_request;
+    wire pipeline_rst = rst || halted;
+    wire active_e = e_valid && !pipeline_rst;
+    wire stop_e2 = active_e && (e_ebreak || e_fault);
+    wire commit = active_e && !e_ebreak && !e_fault;
+    wire redirect = commit && redirect_request;
+    wire [31:0] d_pc, e_pc, d_rs1, d_rs2, d_rs3, e_rs2, d_imm, e_result;
+    wire [31:0] rs1_e1, rs2_e1, imm_e1;
     wire [4:0] d_rd, e_rd, d_rs1_idx, d_rs2_idx;
     wire d_reg_write, e_reg_write, d_mem_read, e_mem_read, d_mem_write, e_mem_write;
     wire [3:0] d_alu_op;
-    wire d_src_pc, d_src_imm, d_branch, e_taken, d_jump, e_jump, d_jalr, e_jalr;
+    wire d_src_pc, d_src_imm, d_branch, d_jump, d_jalr;
     wire [1:0] d_wb_sel, e_wb_sel;
     wire [5:0] d_branch_type;
-    wire d_illegal, e_illegal, d_vector;
+    wire d_illegal, d_vector;
     wire [2:0] d_funct3;
     wire [6:0] d_funct7;
 
     fetch #(.PROGRAM_FILE(PROGRAM_FILE)) fetch_stage (
-        .clk(clk), .rst(rst || halted), .branch_taken(redirect),
-        .branch_target(redirect_target), .pc(fetch_pc), .instruction(instruction)
-    );
-    pipeline_control #(.ADDR_WIDTH(ADDR_WIDTH)) control (
-        .clk(clk), .rst(rst), .fetch_pc(fetch_pc), .instruction(instruction),
-        .instruction_pc(instruction_pc), .decode_instruction(decode_instruction),
-        .e_pc(e_pc), .e_result(e_result), .e_illegal(e_illegal),
-        .e_mem_read(e_mem_read), .e_mem_write(e_mem_write),
-        .e_jump(e_jump), .e_jalr(e_jalr), .e_taken(e_taken),
-        .redirect(redirect), .redirect_target(redirect_target), .commit(commit),
-        .halted(halted), .fault(fault), .fault_pc(fault_pc)
+        .clk(clk), .rst(pipeline_rst), .branch_taken(redirect), // Rst on halt?
+        .branch_target(redirect_target), .pc(), .instruction(instruction),
+        .instruction_pc(instruction_pc), .valid(f_valid), .fetch_fault(f_fault)
     );
     decode decode_stage (
-        .clk(clk), .instruction(decode_instruction), .instruction_pc(instruction_pc),
+        .clk(clk), .rst(pipeline_rst), .in_valid(f_valid), .in_fetch_fault(f_fault),
+        .instruction(instruction), .instruction_pc(instruction_pc),
+        .valid(d_valid), .fault(d_fault), .ebreak(d_ebreak),
         .wb_wen(wb_wen), .wb_rd(wb_rd), .wb_data(wb_data),
         .pc(d_pc), .rs1_data(d_rs1), .rs2_data(d_rs2), .rs3_data(d_rs3),
         .rs1(d_rs1_idx), .rs2(d_rs2_idx), .rd(d_rd), .immediate(d_imm),
@@ -55,31 +56,53 @@ module vector_processor #(
         .jump(d_jump), .jalr(d_jalr), .illegal(d_illegal),
         .vector_valid(d_vector), .vector_funct3(d_funct3), .vector_funct7(d_funct7)
     );
-    execute execute_stage (
-        .clk(clk), .in_pc(d_pc), .in_rs1_data(d_rs1), .in_rs2_data(d_rs2),
+    execute #(.ADDR_WIDTH(ADDR_WIDTH)) execute_stage (
+        .clk(clk), .rst(pipeline_rst), .in_valid(d_valid), .in_fault(d_fault), .in_ebreak(d_ebreak),
+        .valid(e_valid), .fault(e_fault), .ebreak(e_ebreak),
+        .redirect_request(redirect_request), .redirect_target(redirect_target),
+        .in_pc(d_pc), .in_rs1_data(d_rs1), .in_rs2_data(d_rs2),
         .in_rs1(d_rs1_idx), .in_rs2(d_rs2_idx), .in_rd(d_rd), .in_immediate(d_imm),
         .in_reg_write(d_reg_write), .in_mem_read(d_mem_read), .in_mem_write(d_mem_write),
         .in_alu_op(d_alu_op), .in_alu_src_a_pc(d_src_pc), .in_alu_src_b_imm(d_src_imm),
         .in_writeback_sel(d_wb_sel), .in_branch(d_branch), .in_branch_type(d_branch_type),
         .in_jump(d_jump), .in_jalr(d_jalr), .in_illegal(d_illegal),
-        .pc(e_pc), .rs1_data(e_rs1), .rs2_data(e_rs2), .rd(e_rd), .immediate(e_imm),
+        .rs1_data_e1(rs1_e1), .rs2_data_e1(rs2_e1), .immediate_e1(imm_e1),
+        .pc(e_pc), .rs1_data(), .rs2_data(e_rs2), .rd(e_rd), .immediate(),
         .reg_write(e_reg_write), .mem_read(e_mem_read), .mem_write(e_mem_write),
-        .writeback_sel(e_wb_sel), .jump(e_jump), .jalr(e_jalr), .illegal(e_illegal),
-        .alu_result(e_result), .branch_taken_e(e_taken)
+        .writeback_sel(e_wb_sel), .alu_result(e_result),
+        .rs1(), .rs2(), .alu_op(), .alu_src_a_pc(), .alu_src_b_imm(),
+        .branch(), .branch_type(), .jump(), .jalr(), .illegal(),
+        .branch_taken_e(), .branch_target_e()
     );
 
-    // Align vector issue with E2. Reuse execute's registered rs1, rs2 and immediate.
-    reg [42:0] vector_e1, vector_e2;
+    // Older writeback may finish on the stopping edge. Block all younger issue.
     always @(posedge clk) begin
-        vector_e1 <= {d_vector, d_funct3, d_funct7, d_rs3};
-        vector_e2 <= vector_e1;
+        if (rst) begin
+            halted <= 0;
+            fault <= 0;
+            fault_pc <= 0;
+        end else if (stop_e2) begin
+            halted <= 1;
+            fault <= e_fault;
+            fault_pc <= e_pc;
+        end
     end
-    wire e_vector;
-    wire [2:0] e_funct3;
-    wire [6:0] e_funct7;
-    wire [31:0] e_rs3;
-    assign {e_vector, e_funct3, e_funct7, e_rs3} = vector_e2;
 
+    // Vector-only fields travel to E1 alongside the shared execute operands.
+    // Legal vector instructions have no scalar address or redirect checks.
+    reg vector_e1;
+    reg [2:0] funct3_e1;
+    reg [6:0] funct7_e1;
+    reg [31:0] rs3_e1;
+    always @(posedge clk) begin
+        vector_e1 <= !pipeline_rst && d_valid && d_vector && !d_fault && !d_ebreak;
+        funct3_e1 <= d_funct3;
+        funct7_e1 <= d_funct7;
+        rs3_e1 <= d_rs3;
+    end
+
+    // An older stop kills this command. An empty E2 slot permits issue.
+    wire vector_request = vector_e1 && !pipeline_rst && !stop_e2;
     wire vector_op_active, vector_ren, vector_wen, dsp_enable, use_scalar_a;
     wire accumulate, reduce_enable;
     wire [(LANECOUNT > 1 ? $clog2(LANECOUNT) : 1)-1:0] vector_wrbank;
@@ -87,9 +110,9 @@ module vector_processor #(
     wire [2:0] vector_alu_op;
     wire [15:0] scalar_a;
     vector_dispatch #(.LANECOUNT(LANECOUNT)) dispatch (
-        .clk(clk), .rst(rst), .valid(commit && e_vector),
-        .funct3(e_funct3), .funct7(e_funct7), .immediate(e_imm[16:0]),
-        .rs1(e_rs1), .rs2(e_rs2), .rs3(e_rs3),
+        .clk(clk), .rst(rst), .valid(vector_request),
+        .funct3(funct3_e1), .funct7(funct7_e1), .immediate(imm_e1[16:0]),
+        .rs1(rs1_e1), .rs2(rs2_e1), .rs3(rs3_e1),
         .vector_op_active(vector_op_active), .vector_ren(vector_ren), .vector_wen(vector_wen),
         .vector_rdaddr_a(vector_rdaddr_a), .vector_rdaddr_b(vector_rdaddr_b),
         .accumulate(accumulate), .reduce_enable(reduce_enable), .vector_wrbank(vector_wrbank),

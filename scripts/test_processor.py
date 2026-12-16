@@ -8,7 +8,7 @@ from primitive_models import verilog_dir
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'tests'))
 vendor = verilog_dir()
-rtl = ['vector_processor', 'pipeline_control', 'vector_dispatch', 'fetch', 'imem', 'decode', 'main_decoder', 'register_file',
+rtl = ['vector_processor', 'vector_dispatch', 'fetch', 'imem', 'decode', 'main_decoder', 'register_file',
        'execute', 'alu', 'vector_mem', 'adder_tree', 'lane', 'replicated_bram']
 parser = argparse.ArgumentParser()
 group = parser.add_mutually_exclusive_group()

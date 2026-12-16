@@ -1,11 +1,13 @@
 `default_nettype none
 // D1: main decoder + synchronous RF read. D2: aligned controls + RF outputs.
 module decode (
-    input wire clk,
+    input wire clk, rst,
+    input wire in_valid, in_fetch_fault,
     input wire [31:0] instruction, instruction_pc,
     input wire wb_wen,
     input wire [4:0] wb_rd,
     input wire [31:0] wb_data,
+    output reg valid, fault, ebreak,
     output reg [31:0] pc,
     output wire [31:0] rs1_data, rs2_data, rs3_data,
     output reg vector_valid,
@@ -29,6 +31,7 @@ module decode (
     output reg illegal
 );
     reg [31:0] pc_d1;
+    reg valid_d1, fetch_fault_d1, ebreak_d1;
     wire [4:0] rs1_d1;
     wire [4:0] rs2_d1;
     wire [4:0] rd_d1;
@@ -74,6 +77,13 @@ module decode (
         .rs1_data(rs1_data), .rs2_data(rs2_data), .rs3_data(rs3_data)
     );
     always @(posedge clk) begin
+        valid_d1 <= !rst && in_valid;
+        valid <= !rst && valid_d1;
+        fetch_fault_d1 <= in_fetch_fault;
+        ebreak_d1 <= instruction == 32'h00100073;
+        ebreak <= ebreak_d1;
+        // The main decoder treats EBREAK as unsupported. It halts normally.
+        fault <= fetch_fault_d1 || (illegal_d1 && !ebreak_d1);
         vector_valid <= vector_valid_d1;
         vector_funct3 <= vector_funct3_d1;
         vector_funct7 <= vector_funct7_d1;

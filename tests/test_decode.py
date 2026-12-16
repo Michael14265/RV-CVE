@@ -11,10 +11,11 @@ async def operands_controls_and_pc_align(d):
     pending = None
     names = list(DEFAULT) + ["rs1", "rs2", "rd", "immediate", "pc", "rs1_data", "rs2_data"]
 
-    async def cycle(insn, pc, immediate=0, controls=None, wen=0, wr=0, data=0):
+    async def cycle(insn, pc, immediate=0, controls=None, wen=0, wr=0, data=0, fetch_fault=0):
         nonlocal pending
         before = {name: str(getattr(d, name).value) for name in names}
         d.clk.value = 0
+        d.rst.value, d.in_valid.value, d.in_fetch_fault.value = 0, 1, fetch_fault
         d.instruction.value, d.instruction_pc.value = insn, pc
         d.wb_wen.value, d.wb_rd.value, d.wb_data.value = wen, wr, data
         await Timer(5, units="ns")
@@ -25,6 +26,9 @@ async def operands_controls_and_pc_align(d):
         a, b, rd = (insn >> 15) & 31, (insn >> 20) & 31, (insn >> 7) & 31
         current = DEFAULT | dict(vector_valid=0) | (controls or {}) | dict(rs1=a, rs2=b, rd=rd,
                     immediate=immediate & 0xffffffff, pc=pc, rs1_data=regs[a], rs2_data=regs[b], rs3_data=regs[rd])
+        current['valid'] = 1
+        current['ebreak'] = insn == 0x00100073
+        current['fault'] = fetch_fault or (current['illegal'] and not current['ebreak'])
         d.clk.value = 1
         await Timer(5, units="ns")
         if pending is not None:
@@ -91,5 +95,7 @@ async def operands_controls_and_pc_align(d):
         wr = [(insn >> 15) & 31, (insn >> 20) & 31, rd, 0][i % 4]
         await cycle(insn, 0x80000000 + i*4, imm, ctrl,
                     wen=1, wr=wr, data=rng.getrandbits(32))
+    await cycle(0x00100073, 0x7fc, controls=dict(illegal=1))
+    await cycle(0x13, 0x800, controls=dict(reg_write=1, alu_src_b_imm=1), fetch_fault=1)
     await cycle(0x13, 0x1000, controls=dict(reg_write=1, alu_src_b_imm=1))
     await cycle(0x13, 0x1004, controls=dict(reg_write=1, alu_src_b_imm=1))

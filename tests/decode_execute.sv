@@ -1,11 +1,13 @@
 `default_nettype none
 // Simulation-only connection of the actual two-stage decode and execute blocks.
 module decode_execute (
-    input wire clk,
+    input wire clk, rst,
+    input wire in_valid, in_fetch_fault,
     input wire [31:0] instruction, instruction_pc,
     input wire wb_wen,
     input wire [4:0] wb_rd,
     input wire [31:0] wb_data,
+    output wire valid, fault, ebreak,
     output wire [31:0] pc,
     output wire [31:0] rs1_data,
     output wire [31:0] rs2_data,
@@ -29,6 +31,7 @@ module decode_execute (
     output wire [31:0] branch_target_e,
     output wire [31:0] alu_result
 );
+    wire valid_d, fault_d, ebreak_d;
     wire [31:0] pc_d;
     wire [31:0] rs1_data_d;
     wire [31:0] rs2_data_d;
@@ -49,7 +52,9 @@ module decode_execute (
     wire [5:0] branch_type_d;
     wire illegal_d;
     decode decoder (
-        .clk(clk), .instruction(instruction), .instruction_pc(instruction_pc),
+        .clk(clk), .rst(rst), .in_valid(in_valid), .in_fetch_fault(in_fetch_fault),
+        .valid(valid_d), .fault(fault_d), .ebreak(ebreak_d),
+        .instruction(instruction), .instruction_pc(instruction_pc),
         .wb_wen(wb_wen), .wb_rd(wb_rd), .wb_data(wb_data),
         .pc(pc_d),
         .rs1_data(rs1_data_d),
@@ -72,7 +77,8 @@ module decode_execute (
         .illegal(illegal_d)
     );
     execute execution (
-        .clk(clk),
+        .clk(clk), .rst(rst), .in_valid(valid_d), .in_fault(fault_d), .in_ebreak(ebreak_d),
+        .valid(valid), .fault(fault), .ebreak(ebreak),
         .in_pc(pc_d),
         .in_rs1_data(rs1_data_d),
         .in_rs2_data(rs2_data_d),

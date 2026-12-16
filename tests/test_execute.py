@@ -7,8 +7,13 @@ from execute_common import FIELDS, expected_result, expected_branch
 @cocotb.test()
 async def ingress_egress_and_metadata(d):
     rng = random.Random(0xe1e2)
+    d.rst.value, d.in_valid.value = 0, 1
+    d.in_fault.value, d.in_ebreak.value = 0, 0
     pending = None
-    outputs = list(FIELDS) + ['alu_result', 'branch_taken_e', 'branch_target_e']
+    shared = ['rs1_data', 'rs2_data', 'immediate']
+    outputs = [name + '_e1' for name in shared] + list(FIELDS) + [
+        'alu_result', 'branch_taken_e', 'branch_target_e',
+        'valid', 'fault', 'ebreak', 'redirect_request', 'redirect_target']
 
     async def cycle(fields):
         nonlocal pending
@@ -21,10 +26,21 @@ async def ingress_egress_and_metadata(d):
             assert str(getattr(d, name).value) == before[name], ('before edge', name)
         d.clk.value = 1
         await Timer(2, units='ns')
+        for name in shared:
+            assert int(getattr(d, name + '_e1').value) == fields[name]
         if pending is not None:
-            for name, expected in (pending | {'alu_result': expected_result(pending),
-                                             'branch_target_e': expected_result(pending),
-                                             'branch_taken_e': expected_branch(pending)}).items():
+            result = expected_result(pending)
+            taken = expected_branch(pending)
+            redirect = pending['jump'] or taken
+            target = result & ~1 if pending['jalr'] else result
+            bad_target = redirect and (target % 4 != 0 or target >= 2048)
+            access = pending['mem_read'] or pending['mem_write']
+            bad_data = access and (result % 4 != 0 or result >= 8192)
+            expected_outputs = dict(alu_result=result, branch_target_e=result,
+                                    branch_taken_e=taken, redirect_request=redirect,
+                                    redirect_target=target, fault=bad_target or bad_data,
+                                    valid=1, ebreak=0)
+            for name, expected in (pending | expected_outputs).items():
                 assert int(getattr(d, name).value) == expected, (name, expected, pending)
         held = {name: str(getattr(d, name).value) for name in outputs}
         # Disturb every input after ingress capture; neither ingress ALU operands

@@ -7,6 +7,7 @@ from execute_common import expected_result, expected_branch
 
 @cocotb.test()
 async def decode_and_execute_four_edges(d):
+    d.rst.value, d.in_valid.value, d.in_fetch_fault.value = 0, 1, 0
     regs = [None] * 32
     regs[0] = 0
     pending = []
@@ -106,3 +107,40 @@ async def decode_and_execute_four_edges(d):
     await cycle(0x13, 0x1000, controls=dict(reg_write=1, alu_src_b_imm=1))
     await cycle(0x13, 0x1004, controls=dict(reg_write=1, alu_src_b_imm=1))
     await cycle(0x13, 0x1008, controls=dict(reg_write=1, alu_src_b_imm=1))
+
+
+@cocotb.test()
+async def stop_markers_and_reset(d):
+    d.wb_wen.value, d.wb_rd.value, d.wb_data.value = 0, 0, 0
+    pending = []
+
+    async def cycle(pc=0, insn=0x13, *, valid=1, reset=0, fetch_fault=0,
+                    fault=0, ebreak=0):
+        d.clk.value = 0
+        d.rst.value, d.in_valid.value, d.in_fetch_fault.value = reset, valid, fetch_fault
+        d.instruction.value, d.instruction_pc.value = insn, pc
+        await Timer(5, units="ns")
+        d.clk.value = 1
+        await Timer(5, units="ns")
+        if reset:
+            pending.clear()
+        else:
+            pending.append((pc, fault, ebreak) if valid else None)
+        expected = pending.pop(0) if len(pending) == 4 else None
+        assert int(d.valid.value) == (expected is not None)
+        if expected is not None:
+            assert (int(d.pc.value), int(d.fault.value), int(d.ebreak.value)) == expected
+
+    await cycle(reset=1)
+    await cycle(0, 0x00100073, ebreak=1)
+    await cycle(4, 0xffffffff, fault=1)
+    await cycle(8, 0x00100073, valid=0)
+    await cycle(2048, fetch_fault=1, fault=1)
+    await cycle(12)
+    await cycle(16, 0x00100073, ebreak=1)
+    await cycle(20, 0xffffffff, fault=1)
+    await cycle(24)
+    await cycle(reset=1)  # Discard pending EBREAK and illegal instruction.
+    await cycle(28)
+    for _ in range(4):
+        await cycle(valid=0)

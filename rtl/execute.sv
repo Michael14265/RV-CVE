@@ -1,8 +1,11 @@
 `default_nettype none
 // E1 captures decode outputs; E2 captures the ALU result and aligned fields.
-// Always advances: no reset/stall/flush. Ignore outputs until the pipeline fills.
-module execute (
-    input wire clk,
+// Only validity is reset. The datapath advances every cycle.
+module execute #(
+    parameter integer ADDR_WIDTH = 13
+) (
+    input wire clk, rst,
+    input wire in_valid, in_fault, in_ebreak,
     input wire [31:0] in_pc,
     input wire [31:0] in_rs1_data,
     input wire [31:0] in_rs2_data,
@@ -22,6 +25,11 @@ module execute (
     input wire in_jalr,
     input wire [5:0] in_branch_type,
     input wire in_illegal,
+    // The vector dispatcher consumes the same E1 operands as the ALU.
+    output reg [31:0] rs1_data_e1, rs2_data_e1, immediate_e1,
+    output reg valid, ebreak,
+    output wire fault, redirect_request,
+    output wire [31:0] redirect_target,
     output reg [31:0] pc,
     output reg [31:0] rs1_data,
     output reg [31:0] rs2_data,
@@ -45,13 +53,11 @@ module execute (
     output wire [31:0] branch_target_e,
     output reg [31:0] alu_result
 );
+    reg valid_e1, ebreak_e1, fault_e1, fault_e2;
     reg [31:0] pc_e1;
-    reg [31:0] rs1_data_e1;
-    reg [31:0] rs2_data_e1;
     reg [4:0] rs1_e1;
     reg [4:0] rs2_e1;
     reg [4:0] rd_e1;
-    reg [31:0] immediate_e1;
     reg reg_write_e1;
     reg mem_read_e1;
     reg mem_write_e1;
@@ -69,6 +75,15 @@ module execute (
     // Alias the existing E2 result register: decision and target are aligned.
     assign branch_target_e = alu_result;
 
+    // Check E2 addresses before the processor enables any side effects.
+    assign redirect_request = jump || branch_taken_e;
+    assign redirect_target = jalr ? (alu_result & 32'hfffffffe) : alu_result;
+    wire bad_target = redirect_request &&
+                      (redirect_target[1:0] != 0 || redirect_target >= 32'd2048);
+    wire bad_data = (mem_read || mem_write) &&
+                    (alu_result[1:0] != 0 || (alu_result >> ADDR_WIDTH) != 0);
+    assign fault = fault_e2 || bad_target || bad_data;
+
     alu arithmetic (
         .src1(rs1_data_e1), .src2(rs2_data_e1),
         .immediate(immediate_e1), .pc(pc_e1), .alu_op(alu_op_e1),
@@ -79,6 +94,9 @@ module execute (
 
     always @(posedge clk) begin
         // Ingress registers: all fields belong to the same instruction.
+        valid_e1 <= !rst && in_valid;
+        fault_e1 <= in_fault;
+        ebreak_e1 <= in_ebreak;
         pc_e1 <= in_pc;
         rs1_data_e1 <= in_rs1_data;
         rs2_data_e1 <= in_rs2_data;
@@ -100,6 +118,9 @@ module execute (
         illegal_e1 <= in_illegal;
 
         // Egress registers: forward original operands and controls unchanged.
+        valid <= !rst && valid_e1;
+        fault_e2 <= fault_e1;
+        ebreak <= ebreak_e1;
         pc <= pc_e1;
         rs1_data <= rs1_data_e1;
         rs2_data <= rs2_data_e1;

@@ -14,7 +14,7 @@ module imem #(
     // No reset on the memory data path, allowing BRAM inference.
     always @(posedge clk) begin
         read_q <= rom[address[10:2]];
-        instruction <= read_q;
+        instruction <= read_q; // Q: Register stage needed here?
     end
 endmodule
 `default_nettype wire
